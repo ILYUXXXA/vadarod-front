@@ -4,9 +4,31 @@
   var API = "/api/v2";
   var STORAGE = "bankAgentV2Demo";
   var DEMO_DAY = "2026-12-01";
+  var markdown = window.marked && new window.marked.Marked({
+    gfm: true,
+    breaks: true,
+    renderer: {
+      html: function (token) { return escapeHtml(token.text); },
+      image: function (token) { return escapeHtml(token.text); },
+      link: function (token) {
+        var title = this.parser.parseInline(token.tokens);
+        try {
+          var url = new URL(token.href);
+          if (url.protocol === "https:" || url.protocol === "http:") {
+            return '<a href="' + escapeHtml(url.href) + '" target="_blank" rel="noopener noreferrer">' + title + '</a>';
+          }
+        } catch (_) { /* A missing or malformed URL remains plain text. */ }
+        return title;
+      },
+      table: function (token) {
+        return '<div class="agent-markdown-table" tabindex="0" role="region" aria-label="Таблица из ответа">' +
+          window.marked.Renderer.prototype.table.call(this, token) + '</div>';
+      }
+    }
+  });
   var state = {
     mode: "boot", session: null, accounts: [], transactions: [],
-    chats: [], activeChatId: null, messages: [], runs: [], payments: {},
+    chats: [], activeChatId: null, messages: [], runs: [], payments: {}, stepActions: new Map(),
     view: null, accountId: "acc_main",
     from: "2026-11-01", to: "2026-12-02", direction: "",
     reconnectTimer: null, chatLoad: 0, pendingMessages: {}, decisions: {},
@@ -32,6 +54,34 @@
     return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
+  }
+  function normalizeMarkdownTables(text) {
+    var lines = text.split(/\r?\n/);
+    var fence = null;
+    var row = /^[ \t]{0,3}\|.*\|[ \t]*$/;
+    function cells(line) {
+      return line.trim().slice(1, -1).split(/(?<!\\)\|/);
+    }
+    for (var index = 0; index < lines.length - 2; index++) {
+      var marker = lines[index].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (marker) {
+        if (!fence) fence = marker[1];
+        else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+        continue;
+      }
+      if (fence || !row.test(lines[index]) || !row.test(lines[index + 1]) || !row.test(lines[index + 2])) continue;
+      var width = cells(lines[index]).length;
+      var separators = cells(lines[index + 1]);
+      if (width < 2 || width !== cells(lines[index + 2]).length || separators.length >= width ||
+          !separators.every(function (cell) { return /^\s*:?-{2,}:?\s*$/.test(cell); })) continue;
+      lines[index + 1] = '|' + separators.concat(Array(width - separators.length).fill('---')).join('|') + '|';
+    }
+    return lines.join("\n");
+  }
+  function renderMarkdown(text) {
+    if (!markdown) return escapeHtml(text);
+    try { return markdown.parse(normalizeMarkdownTables(text)); }
+    catch (_) { return escapeHtml(text); }
   }
   function rub(minor) {
     var n = Number(minor || 0) / 100;
@@ -331,11 +381,14 @@
     if (packet.type === "message.added") {
       delete state.pendingMessages[d.message.client_command_id];
       upsertMessage(Object.assign({ chat_id: packet.chat_id, status: "sent" }, d.message));
-      var chat = state.chats.find(function (item) { return item.id === d.message.chat_id; });
+      var chat = state.chats.find(function (item) { return item.id === packet.chat_id; });
       if (chat && chat.title === "Новый диалог" && d.message.role === "user" && d.message.text) {
         chat.title = d.message.text.slice(0, 60);
         var title = root.querySelector(".chat-head h2");
         if (title && chat.id === state.activeChatId) title.textContent = chat.title;
+        var select = root.querySelector("#agent-chat-select");
+        var option = select && Array.from(select.options).find(function (item) { return item.value === chat.id; });
+        if (option) option.textContent = chat.title;
       }
     }
     if (packet.type === "run.updated") upsertRun(d.run);
@@ -345,6 +398,7 @@
       if (owner && !owner.cards.some(function (card) { return card.id === d.card.id; })) owner.cards.push(d.card);
     }
     var run = runById(packet.run_id);
+    if (packet.type === "step.started" && d.step) state.stepActions.set(packet.run_id + ":" + d.step.id, d.step.label);
     if (run && (packet.type === "step.started" || packet.type === "step.finished") && d.step) {
       var index = run.steps.findIndex(function (step) { return step.id === d.step.id; });
       if (index < 0) run.steps.push(d.step);
@@ -408,7 +462,8 @@
       '<div class="agent-chat-controls"><label>Диалог <select class="text-input" id="agent-chat-select">' + state.chats.map(function (item) {
         return '<option value="' + escapeHtml(item.id) + '"' + (item.id === state.activeChatId ? ' selected' : '') + '>' + escapeHtml(item.title) + '</option>';
       }).join("") + '</select></label><button class="btn small" data-action="new-chat">Новый диалог</button></div>' +
-      '<div class="chat-list" id="chat-list"' + (state.view ? ' hidden' : '') + '>' + renderMessages() + '</div>' +
+      '<div class="chat-list" id="chat-list" aria-label="История диалога"' + (state.view ? ' hidden' : '') + '>' + renderMessages() + '</div>' +
+      '<div class="agent-visually-hidden" id="agent-progress-announcement" role="status">' + escapeHtml(progressAnnouncement()) + '</div>' +
       '<div class="chat-list agent-source" id="agent-source"' + (state.view ? '' : ' hidden') + '>' + (state.view ? sourceView() : '') + '</div>' +
       (state.preferencesOpen ? '<section class="agent-preferences"><button class="agent-preferences-close" data-action="close-preferences" aria-label="Закрыть настройки">×</button><b>Настройки ответа</b><div class="settings-grid"><label class="field">Тон<select class="text-input" name="tone">' + ["professional","neutral","friendly"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.tone===v?"selected":"")+'>'+prefLabels.tone[v]+'</option>';}).join("") + '</select></label><label class="field">Подробность<select class="text-input" name="verbosity">' + ["brief","detailed"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.verbosity===v?"selected":"")+'>'+prefLabels.verbosity[v]+'</option>';}).join("") + '</select></label></div><button class="btn small" data-action="logout">Выйти из демосессии</button></section>' : "") +
       '<div id="agent-status" class="agent-status" role="status">' + escapeHtml(state.activity || state.notice) + '</div>' +
@@ -417,7 +472,7 @@
       '<div class="composer-row"><button class="btn small" data-action="attach" aria-label="Прикрепить счёт" title="PDF, PNG или JPEG до 10 МиБ">📎 Счёт</button><input type="file" id="file-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
       '<button class="btn small" data-action="voice" aria-label="' + (state.recording ? "Готово, остановить диктовку" : "Начать диктовку") + '">' + (state.recording ? "Готово" : "🎙 Диктовать") + '</button>' +
       (state.recording ? '<button class="btn small" data-action="cancel-recording">Отмена</button>' : "") +
-      '<span class="spacer"></span><span class="muted" style="font-size:9px">Enter отправляет · Shift+Enter — перенос</span>' +
+      '<span class="spacer"></span><span class="muted agent-composer-hint">Enter отправляет · Shift+Enter — перенос</span>' +
       '<button class="btn primary" id="send-message" ' + (busy ? "disabled title=\"Дождитесь завершения текущего шага\"" : "") + '>Отправить</button></div></div></aside>';
   }
   function renderAttachment() {
@@ -426,6 +481,40 @@
   }
   function messageById(id) { return state.messages.find(function (m) { return m.id === id; }); }
   function runById(id) { return state.runs.find(function (r) { return r.id === id; }); }
+  function progressAnnouncement() {
+    var active = state.runs.find(function (run) {
+      return run.chat_id === state.activeChatId && ["queued", "running"].includes(run.status);
+    });
+    if (!active) return state.sending ? "Помощник готовится ответить" : "";
+    var step = active.steps[active.steps.length - 1];
+    if (!step) return "Помощник готовится ответить";
+    return step.label;
+  }
+  function renderRunProgress(run, visible) {
+    var result = "";
+    if (run.steps.length) {
+      result += '<section class="agent-run" aria-label="Шаги помощника"><ol class="run-steps">' + run.steps.map(function (step, index) {
+        var status = { running: "В работе", done: "Готово", failed: "Ошибка" }[step.status];
+        var action = state.stepActions.get(run.id + ":" + step.id) || step.label;
+        var detail = step.status !== "running" && step.label !== action ? step.label : "";
+        var style = ["running", "done", "failed"].includes(step.status) ? step.status : "";
+        return '<li class="agent-run-step ' + style + '"><span class="agent-step-number" aria-hidden="true">' + (index + 1) +
+          '</span><div class="agent-step-text"><b>' + escapeHtml(action) + '</b>' +
+          (detail ? '<p>' + escapeHtml(detail) + '</p>' : '') + '</div><span class="agent-step-status">' +
+          escapeHtml(status) + '</span></li>';
+      }).join("") + "</ol></section>";
+    }
+    if (run.question && run.status === "waiting_input") result += '<div class="agent-run-result">' + renderQuestion(run) + '</div>';
+    if (run.error) result += '<div class="agent-run-result error-box">' + escapeHtml(run.error.message) + "</div>";
+    if (run.payment_id && !visible.some(function (message) {
+      return (message.cards || []).some(function (card) { return card.type === "payment" && card.data.payment_id === run.payment_id; });
+    })) result += '<div class="agent-run-result">' + paymentCard(state.payments[run.payment_id]) + '</div>';
+    return result;
+  }
+  function renderTyping() {
+    return '<div class="agent-typing" aria-hidden="true"><span class="avatar">✦</span>' +
+      '<span>Помощник готовит ответ<span class="agent-typing-dots"><i></i><i></i><i></i></span></span></div>';
+  }
   function renderMessages() {
     if (state.loadingChat) return '<p role="status">Загружаем диалог…</p>';
     var visible = state.messages.filter(function (m) { return m.chat_id === state.activeChatId; });
@@ -438,21 +527,6 @@
       var cls = m.role === "user" ? "user" : "assistant";
       var extra = "";
       var run = m.role === "user" && state.runs.find(function (item) { return item.message_id === m.id; });
-      if (run) {
-        if (run.steps.length) {
-          extra += '<div class="run-steps">' + run.steps.map(function (step) {
-            var label = { running: "В работе", done: "Готово", failed: "Ошибка" }[step.status];
-            return '<div class="step-line ' + (step.status === "running" ? "running" : "") + '"><i class="step-dot"></i><span>' +
-              escapeHtml(step.label) + ' · ' + label + '</span></div>';
-          }).join("") + "</div>";
-        }
-        if (run.status === "queued") extra += '<div class="step-line" role="status">Запрос в очереди</div>';
-        if (run.question && run.status === "waiting_input") extra += renderQuestion(run);
-        if (run.error) extra += '<div class="error-box">' + escapeHtml(run.error.message) + "</div>";
-        if (run.payment_id && !visible.some(function (message) {
-          return (message.cards || []).some(function (card) { return card.type === "payment" && card.data.payment_id === run.payment_id; });
-        })) extra += paymentCard(state.payments[run.payment_id]);
-      }
       (m.cards || []).forEach(function (card) {
         if (card.type !== "payment" || !visible.some(function (item) {
           return item !== m && visible.indexOf(item) > visible.indexOf(m) &&
@@ -460,12 +534,17 @@
         })) extra += renderCard(card);
       });
       if (m.sources && m.sources.length) extra += renderSources(m.sources);
-      return '<article class="msg ' + cls + '" data-message="' + escapeHtml(m.id) + '">' + escapeHtml(m.text || (m.attachment_ids && m.attachment_ids.length ? "Разберите приложенный счёт" : "")) +
+      var text = m.text || (m.attachment_ids && m.attachment_ids.length ? "Разберите приложенный счёт" : "");
+      var content = m.role === "assistant" ? '<div class="agent-markdown">' + renderMarkdown(text) + '</div>' : escapeHtml(text);
+      return '<article class="msg ' + cls + '" data-message="' + escapeHtml(m.id) + '">' + content +
         (m.status && m.status !== "sent" ? '<div class="msg-meta">' + escapeHtml(m.status === "sending" ? "Отправляется…" : m.status) + "</div>" : "") +
         (m.status && String(m.status).startsWith("Не отправлено") ? '<div class="card-actions"><button class="btn small" data-retry-message="' + escapeHtml(m.client_command_id) + '">Повторить отправку</button></div>' : "") +
-        extra + '<div class="msg-meta">' + time(m.created_at) + "</div></article>";
+        extra + '<div class="msg-meta">' + time(m.created_at) + "</div></article>" +
+        (run ? renderRunProgress(run, visible) : "");
     }).join("");
-    return html;
+    var last = visible[visible.length - 1];
+    var sendingLast = state.sending && last.status === "sending";
+    return html + (last.role === "user" && (sendingLast || isRunning()) ? renderTyping() : "");
   }
   function renderQuestion(run) {
     var q = run.question;
@@ -845,12 +924,17 @@
     var send = document.getElementById("send-message");
     var status = document.getElementById("agent-status");
     var error = document.getElementById("agent-error");
+    var announcement = document.getElementById("agent-progress-announcement");
     if (slot) slot.innerHTML = renderAttachment();
     if (send) {
       send.disabled = state.sending || state.loadingChat || isRunning();
       send.textContent = state.sending ? "Отправляем…" : "Отправить";
     }
     if (status) status.textContent = state.activity || state.notice || "";
+    if (announcement) {
+      var progress = progressAnnouncement();
+      if (announcement.textContent !== progress) announcement.textContent = progress;
+    }
     if (error) error.innerHTML = state.chatError ? '<p class="error-box">' + escapeHtml(state.chatError) + '</p>' : "";
   }
   function renderChat() {
@@ -1143,6 +1227,7 @@
     state.transactions = [];
     state.runs = [];
     state.payments = {};
+    state.stepActions.clear();
     state.pendingMessages = {};
     state.decisionKeys = {};
     state.answerAttempt = null;
