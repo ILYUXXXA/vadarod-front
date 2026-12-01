@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "builds": [
+    { "src": "index.html", "use": "@vercel/static" },
+    { "src": "agent.js", "use": "@vercel/static" },
+    { "src": "agent.css", "use": "@vercel/static" },
+    { "src": "assets/**", "use": "@vercel/static" },
+    { "src": "api/v2/[...path].js", "use": "@vercel/node" }
+  ]
+}
