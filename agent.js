@@ -575,10 +575,16 @@
     }
     if (card.type === "transactions") {
       var txs = card.data.items || [];
-      return '<section class="card-in-chat"><h3>Операции · ' + txs.length + "</h3>" + (fullList ? txs : txs.slice(0, 5)).map(function (t) {
+      var criteria = [card.data.account_name, card.data.counterparty_name];
+      if (card.data.from && card.data.to) criteria.push(day(card.data.from) + " — " + day(addDays(card.data.to, -1)));
+      var details = criteria.filter(Boolean).join(" · ");
+      var open = !fullList && card.data.account_id && card.id
+        ? '<button class="btn small" data-statement-card="' + escapeHtml(card.id) + '">В выписку</button>' : "";
+      return '<section class="card-in-chat"><h3>Операции · ' + txs.length + "</h3>" +
+        (details ? '<p class="muted">' + escapeHtml(details) + '</p>' : '') + (fullList ? txs : txs.slice(0, 5)).map(function (t) {
         return '<div class="kv"><span>' + day(t.booked_at) + " · " + escapeHtml(t.counterparty_name) + "</span><b>" + (t.direction === "debit" ? "−" : "+") + rub(t.amount_minor) +
           '<br><button class="link-button" data-source-kind="transaction" data-source-id="' + escapeHtml(t.id) + '">Открыть</button></b></div>';
-      }).join("") + (fullList ? "" : '<button class="btn small" data-source-kind="statement" data-source-id="' + escapeHtml(txs[0] && txs[0].account_id || "") + '">В выписку</button>') + '</section>';
+      }).join("") + open + '</section>';
     }
     if (card.type === "transaction") return '<section class="card-in-chat"><h3>Найденная операция</h3>' + transactionInfo(card.data, true) + "</section>";
     if (card.type === "forecast") return forecastCard(card.data, "chat");
@@ -731,7 +737,8 @@
       }).join("") : '<p>Счета не найдены.</p>');
     }
     if (view.kind === "statement") {
-      return heading + '<form id="agent-statement-filters">' +
+      return heading + (view.filters.counterpartyName ? '<p>' + escapeHtml(view.filters.counterpartyName) + '</p>' : '') +
+        '<form id="agent-statement-filters">' +
         field("С даты", '<input class="text-input" name="from" type="date" required value="' + escapeHtml(state.from) + '">') +
         field("По дату включительно", '<input class="text-input" name="to" type="date" required value="' + escapeHtml(addDays(state.to, -1)) + '">') +
         field("Направление", '<select class="text-input" name="direction"><option value="">Все движения</option>' +
@@ -760,7 +767,7 @@
       (item.status && item.status.reason ? '<p class="error-box">' + escapeHtml(item.status.reason) + "</p>" : "") +
       (item.transaction_id ? '<button class="btn small" data-source-kind="transaction" data-source-id="' + escapeHtml(item.transaction_id) + '">Открыть операцию</button>' : "") + '</section>';
   }
-  async function openSource(kind, id, append) {
+  async function openSource(kind, id, append, statementFilters) {
     if (kind === "message") {
       state.view = null;
       render();
@@ -783,15 +790,18 @@
       } else if (kind === "statement") {
         view.id = id || state.accountId || (state.accounts[0] || {}).id;
         if (!view.id) throw new Error("Счёт для выписки отсутствует.");
+        view.filters = statementFilters || (previous && previous.kind === "statement" && previous.id === view.id && previous.filters) || {};
         var params = new URLSearchParams({ from: state.from, to: state.to, limit: 20 });
         if (state.direction) params.set("direction", state.direction);
+        if (view.filters.counterpartyId) params.set("counterparty_id", view.filters.counterpartyId);
         if (append) params.set("cursor", previous.nextCursor);
         var page = state.mode === "http"
           ? await request("/accounts/" + encodeURIComponent(view.id) + "/transactions?" + params)
           : { items: state.transactions.filter(function (tx) {
               var date = tx.booked_at.slice(0, 10);
               return tx.account_id === view.id && date >= state.from && date < state.to &&
-                (!state.direction || tx.direction === state.direction);
+                (!state.direction || tx.direction === state.direction) &&
+                (!view.filters.counterpartyId || tx.counterparty_id === view.filters.counterpartyId);
             }) };
         view.item = append ? previous.item.concat(page.items) : page.items;
         view.nextCursor = page.next_cursor;
@@ -995,6 +1005,21 @@
   function bindChat() {
     var select = document.getElementById("agent-chat-select");
     if (select) select.onchange = function () { switchChat(select.value); };
+    root.querySelectorAll("[data-statement-card]").forEach(function (button) {
+      button.onclick = function () {
+        var card = state.messages.flatMap(function (message) { return message.cards || []; })
+          .find(function (item) { return item.id === button.dataset.statementCard; });
+        if (!card || card.type !== "transactions") return;
+        var data = card.data;
+        state.from = data.from || state.from;
+        state.to = data.to || state.to;
+        state.direction = data.direction || "";
+        openSource("statement", data.account_id, false, {
+          counterpartyId: data.counterparty_id,
+          counterpartyName: data.counterparty_name
+        });
+      };
+    });
     root.querySelectorAll(".agent-preferences select").forEach(function (field) {
       field.onchange = function () { updatePreference(field.name, field.value); };
     });
