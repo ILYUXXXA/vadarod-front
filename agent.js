@@ -469,6 +469,7 @@
       '<div id="agent-status" class="agent-status" role="status">' + escapeHtml(state.activity || state.notice) + '</div>' +
       '<div id="agent-error" role="alert">' + (state.chatError ? '<p class="error-box">' + escapeHtml(state.chatError) + '</p>' : '') + '</div>' +
       '<div class="composer" id="composer"' + (state.view ? ' hidden' : '') + '>' + (state.composerReplaceRunId ? '<div class="attached">Изменение предпросмотра <button class="btn small" data-action="stop-edit">Отмена изменения</button></div>' : '') + '<div id="attachment-slot">' + renderAttachment() + '</div><textarea id="composer-text" maxlength="4000" placeholder="Напишите вопрос или поручение…" aria-label="Сообщение">' + escapeHtml(state.pendingText) + '</textarea>' +
+      '<div id="agent-pending-payment">' + renderPendingPaymentNotice() + '</div>' +
       '<div class="composer-row"><button class="btn small" data-action="attach" aria-label="Прикрепить счёт" title="PDF, PNG или JPEG до 10 МиБ">📎 Счёт</button><input type="file" id="file-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
       '<button class="btn small" data-action="voice" aria-label="' + (state.recording ? "Готово, остановить диктовку" : "Начать диктовку") + '">' + (state.recording ? "Готово" : "🎙 Диктовать") + '</button>' +
       (state.recording ? '<button class="btn small" data-action="cancel-recording">Отмена</button>' : "") +
@@ -821,6 +822,17 @@
   function isRunning() {
     return state.runs.some(function (run) { return run.chat_id === state.activeChatId && ["queued", "running"].includes(run.status); });
   }
+  function pendingPaymentRun() {
+    return state.runs.find(function (run) {
+      return run.chat_id === state.activeChatId && run.status === "waiting_confirmation" && run.payment_id;
+    });
+  }
+  function renderPendingPaymentNotice() {
+    var pending = pendingPaymentRun();
+    if (!pending || state.composerReplaceRunId) return "";
+    return '<div class="agent-pending-payment"><span>Черновик ждёт вашего решения. Другую задачу можно начать в новом диалоге.</span>' +
+      '<button class="btn small" data-source-kind="payment" data-source-id="' + escapeHtml(pending.payment_id) + '">К предпросмотру</button></div>';
+  }
   async function sendMessage(text, contextSource, replaceRunId, explainPaymentId, retryKey) {
     if (state.sending || state.loadingChat) return;
     text = String(text || "").trim();
@@ -832,9 +844,17 @@
       return;
     }
     if (!retryKey && !replaceRunId) replaceRunId = state.composerReplaceRunId;
-    if (!retryKey && !explainPaymentId && !replaceRunId && text) {
-      var openPaymentRun = state.runs.find(function (r) { return r.chat_id === state.activeChatId && r.status === "waiting_confirmation" && r.payment_id; });
-      if (openPaymentRun && /почему|расч[её]т|остат|прогноз|источник|получил ли/.test(text.toLowerCase())) explainPaymentId = openPaymentRun.payment_id;
+    var openPaymentRun = pendingPaymentRun();
+    if (!retryKey && openPaymentRun && !explainPaymentId && !replaceRunId) {
+      if (!contextSource && !state.file && /почему|откуда|объясни|покажи (?:расч[её]т|прогноз|источник)|получил[аи]? ли|сколько останется/.test(text.toLowerCase())) {
+        explainPaymentId = openPaymentRun.payment_id;
+      } else {
+        state.pendingText = text;
+        var input = document.getElementById("composer-text");
+        if (input) input.value = text;
+        showError(new Error("В этом диалоге есть черновик. Откройте предпросмотр, чтобы принять решение, или начните новый диалог."));
+        return;
+      }
     }
     var attachmentName = state.file && state.file.name;
     if (text.length > 4000) { toast("Сообщение длиннее 4000 символов"); return; }
@@ -908,6 +928,15 @@
         if (state.activeChatId === current.id && state.pendingMessages[key]) {
           optimistic.status = "Не отправлено · " + e.message;
           upsertMessage(optimistic);
+          if (e.body && e.body.code === "run_busy") {
+            try { await loadChatHttp(current.id); }
+            catch (refreshError) { showError(refreshError); return; }
+            if (state.activeChatId !== current.id) return;
+            if (pendingPaymentRun()) {
+              showError(new Error("Черновик ждёт вашего решения. Откройте предпросмотр или начните новый диалог."));
+              return;
+            }
+          }
           showError(e);
         }
       }
@@ -925,12 +954,17 @@
     var status = document.getElementById("agent-status");
     var error = document.getElementById("agent-error");
     var announcement = document.getElementById("agent-progress-announcement");
+    var pendingPayment = document.getElementById("agent-pending-payment");
     if (slot) slot.innerHTML = renderAttachment();
     if (send) {
       send.disabled = state.sending || state.loadingChat || isRunning();
       send.textContent = state.sending ? "Отправляем…" : "Отправить";
     }
     if (status) status.textContent = state.activity || state.notice || "";
+    if (pendingPayment) {
+      var notice = renderPendingPaymentNotice();
+      if (pendingPayment.innerHTML !== notice) pendingPayment.innerHTML = notice;
+    }
     if (announcement) {
       var progress = progressAnnouncement();
       if (announcement.textContent !== progress) announcement.textContent = progress;

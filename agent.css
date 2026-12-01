@@ -203,6 +203,16 @@
 #agent-root .composer textarea { min-height: 72px; font-size: 16px; }
 #agent-root .composer button { min-height: 42px; font-size: 14px; }
 #agent-root .agent-composer-hint { font-size: 12px; }
+#agent-root .agent-pending-payment {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-top: 8px;
+  color: #35584c;
+  font-size: 13px;
+}
 @media (max-width: 520px) {
   #agent-root .chat-head h2 { font-size: 17px; }
   #agent-root .chat-list { padding-block: 14px; gap: 14px; }
