@@ -1,4 +1,5 @@
 const http = require("node:http");
+const https = require("node:https");
 const fs = require("node:fs");
 const path = require("node:path");
 const { URL } = require("node:url");
@@ -13,11 +14,13 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".gif": "image/gif",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2"
 };
+const APP_FILES = new Set(["/index.html", "/agent.js", "/agent.css"]);
 
 function send(res, status, message) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
@@ -29,7 +32,9 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/api/v2" || url.pathname.startsWith("/api/v2/")) {
     let target;
     try { target = new URL(BACKEND); } catch (_) { return send(res, 502, "Invalid BACKEND_ORIGIN"); }
-    const proxy = http.request({
+    if (!["http:", "https:"].includes(target.protocol)) return send(res, 502, "Invalid BACKEND_ORIGIN");
+    const transport = target.protocol === "https:" ? https : http;
+    const proxy = transport.request({
       protocol: target.protocol,
       hostname: target.hostname,
       port: target.port || (target.protocol === "https:" ? 443 : 80),
@@ -38,31 +43,28 @@ const server = http.createServer((req, res) => {
       headers: Object.assign({}, req.headers, { host: target.host })
     }, (upstream) => {
       res.writeHead(upstream.statusCode || 502, upstream.headers);
+      upstream.on("error", () => res.destroy());
       upstream.pipe(res);
     });
     proxy.on("error", () => { if (!res.headersSent) send(res, 502, "Backend unavailable"); else res.destroy(); });
+    res.on("close", () => { if (!res.writableEnded) proxy.destroy(); });
     req.pipe(proxy);
     return;
   }
 
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch (_) { return send(res, 400, "Bad path"); }
-  const candidate = path.resolve(ROOT, "." + pathname);
-  if (candidate !== ROOT && !candidate.startsWith(ROOT + path.sep)) return send(res, 403, "Forbidden");
-  fs.stat(candidate, (err, stat) => {
-    const isAsset = !err && stat.isFile();
-    const isSpaRoute = !err && stat.isDirectory()
-      ? path.join(candidate, "index.html")
-      : (!err ? null : path.join(ROOT, "index.html"));
-    let file = isAsset ? candidate : isSpaRoute;
-    if (!file) return send(res, 404, "Not found");
-    fs.readFile(file, (readError, body) => {
-      if (readError) return send(res, 404, "Not found");
-      const type = MIME[path.extname(file).toLowerCase()] || "application/octet-stream";
-      const isAppAsset = ["app.js", "app.css"].includes(path.basename(file));
-      res.writeHead(200, { "Content-Type": type, "Cache-Control": path.basename(file) === "index.html" || isAppAsset ? "no-cache" : "public, max-age=300" });
-      res.end(body);
-    });
+  if (pathname === "/") pathname = "/index.html";
+  const isAppFile = APP_FILES.has(pathname);
+  const isPublicAsset = /^\/assets\/sber-original\/[\w.-]+$/.test(pathname);
+  if (!isAppFile && !isPublicAsset) return send(res, 404, "Not found");
+  const type = MIME[path.extname(pathname).toLowerCase()];
+  if (!type) return send(res, 404, "Not found");
+  if (!["GET", "HEAD"].includes(req.method)) return send(res, 405, "Method not allowed");
+  fs.readFile(path.join(ROOT, pathname), (readError, body) => {
+    if (readError) return send(res, 404, "Not found");
+    res.writeHead(200, { "Content-Type": type, "Cache-Control": isAppFile ? "no-cache" : "public, max-age=300" });
+    res.end(req.method === "HEAD" ? undefined : body);
   });
 });
 
