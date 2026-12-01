@@ -1,0 +1,412 @@
+{
+  "assets": [
+    {
+      "contentType": "text/css",
+      "id": "ed2220f674c85004",
+      "kind": "stylesheet",
+      "name": "main.bundle.css",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/ed2220f674c85004.css",
+      "url": "https://sbbol.by/static/main.bundle.css?v=afea0ea54eeffd1c"
+    },
+    {
+      "contentType": "",
+      "id": "06f914288fecea96",
+      "kind": "stylesheet",
+      "name": "fonts.css",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/06f914288fecea96.css",
+      "url": "https://sbbol.by/static/fonts/fonts.css"
+    },
+    {
+      "contentType": "image/gif",
+      "id": "c51b349afabb43fb",
+      "kind": "image",
+      "name": "f2b579dce86d4381c9bb985c994b9e61.gif",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/c51b349afabb43fb.gif",
+      "url": "https://sbbol.by/f2b579dce86d4381c9bb985c994b9e61.gif"
+    },
+    {
+      "contentType": "application/octet-stream",
+      "id": "fa858a84b8bd074b",
+      "kind": "font",
+      "name": "SBSansUI-Regular.woff2",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/fa858a84b8bd074b.woff2",
+      "url": "https://sbbol.by/static/fonts/SBSansInterface/SBSansUI-Regular.woff2"
+    },
+    {
+      "contentType": "application/octet-stream",
+      "id": "365a32e16c45c5f6",
+      "kind": "font",
+      "name": "SBSansUI-Semibold.woff2",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/365a32e16c45c5f6.woff2",
+      "url": "https://sbbol.by/static/fonts/SBSansInterface/SBSansUI-Semibold.woff2"
+    },
+    {
+      "contentType": "application/octet-stream",
+      "id": "ccd83ede736cc5d1",
+      "kind": "font",
+      "name": "SBSansUI-Bold.woff2",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/ccd83ede736cc5d1.woff2",
+      "url": "https://sbbol.by/static/fonts/SBSansInterface/SBSansUI-Bold.woff2"
+    },
+    {
+      "contentType": "text/css",
+      "id": "ab13de6b8978507b",
+      "kind": "stylesheet",
+      "name": "279.bundle.css",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/ab13de6b8978507b.css",
+      "url": "https://sbbol.by/static/279.bundle.css?v=fddeb1f93efbc662"
+    },
+    {
+      "contentType": "image/x-icon",
+      "id": "2b08087f742caec5",
+      "kind": "image",
+      "name": "favicon.ico",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/2b08087f742caec5.ico",
+      "url": "https://sbbol.by/static/favicon.ico"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "0507f74a90de0484",
+      "kind": "image",
+      "name": "svg-1",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/0507f74a90de0484.svg",
+      "url": "inline-svg:0507f74a90de0484"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "2bdff19e278bf2f0",
+      "kind": "image",
+      "name": "svg-2",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/2bdff19e278bf2f0.svg",
+      "url": "inline-svg:2bdff19e278bf2f0"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "9c11003aa2f9381f",
+      "kind": "image",
+      "name": "svg-3",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/9c11003aa2f9381f.svg",
+      "url": "inline-svg:9c11003aa2f9381f"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "a9a18deb642dc2f7",
+      "kind": "image",
+      "name": "svg-4",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/a9a18deb642dc2f7.svg",
+      "url": "inline-svg:a9a18deb642dc2f7"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "ecd7f3e75de8d065",
+      "kind": "image",
+      "name": "svg-5",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/ecd7f3e75de8d065.svg",
+      "url": "inline-svg:ecd7f3e75de8d065"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "65ae3e0bcefaaca7",
+      "kind": "image",
+      "name": "svg-6",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/65ae3e0bcefaaca7.svg",
+      "url": "inline-svg:65ae3e0bcefaaca7"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "e33dccfccfc09d20",
+      "kind": "image",
+      "name": "svg-7",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/e33dccfccfc09d20.svg",
+      "url": "inline-svg:e33dccfccfc09d20"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "5d30f537ddf03ebd",
+      "kind": "image",
+      "name": "svg-8",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/5d30f537ddf03ebd.svg",
+      "url": "inline-svg:5d30f537ddf03ebd"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "a67d97d0e1b5e895",
+      "kind": "image",
+      "name": "svg-9",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/a67d97d0e1b5e895.svg",
+      "url": "inline-svg:a67d97d0e1b5e895"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "11a313c319e51e1b",
+      "kind": "image",
+      "name": "svg-10",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/11a313c319e51e1b.svg",
+      "url": "inline-svg:11a313c319e51e1b"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "836a3bec54ed472e",
+      "kind": "image",
+      "name": "svg-11",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/836a3bec54ed472e.svg",
+      "url": "inline-svg:836a3bec54ed472e"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "9468de1a965350b9",
+      "kind": "image",
+      "name": "svg-12",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/9468de1a965350b9.svg",
+      "url": "inline-svg:9468de1a965350b9"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "d7d3658ea9bd3981",
+      "kind": "image",
+      "name": "svg-13",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/d7d3658ea9bd3981.svg",
+      "url": "inline-svg:d7d3658ea9bd3981"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "abe514b88d5b9239",
+      "kind": "image",
+      "name": "svg-14",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/abe514b88d5b9239.svg",
+      "url": "inline-svg:abe514b88d5b9239"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "a41dbb72e9ac4e24",
+      "kind": "image",
+      "name": "svg-15",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/a41dbb72e9ac4e24.svg",
+      "url": "inline-svg:a41dbb72e9ac4e24"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "a85ae3fa439bdfcd",
+      "kind": "image",
+      "name": "svg-16",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/a85ae3fa439bdfcd.svg",
+      "url": "inline-svg:a85ae3fa439bdfcd"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "4e63e2956818a3a0",
+      "kind": "image",
+      "name": "svg-17",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/4e63e2956818a3a0.svg",
+      "url": "inline-svg:4e63e2956818a3a0"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "5a6c1555a98e72aa",
+      "kind": "image",
+      "name": "svg-18",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/5a6c1555a98e72aa.svg",
+      "url": "inline-svg:5a6c1555a98e72aa"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "72e429724dede747",
+      "kind": "image",
+      "name": "svg-19",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/72e429724dede747.svg",
+      "url": "inline-svg:72e429724dede747"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "dc62f3846c52308b",
+      "kind": "image",
+      "name": "svg-20",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/dc62f3846c52308b.svg",
+      "url": "inline-svg:dc62f3846c52308b"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "38f8c32fdd7447f2",
+      "kind": "image",
+      "name": "svg-21",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/38f8c32fdd7447f2.svg",
+      "url": "inline-svg:38f8c32fdd7447f2"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "fe843a7c807dfdcf",
+      "kind": "image",
+      "name": "svg-22",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/fe843a7c807dfdcf.svg",
+      "url": "inline-svg:fe843a7c807dfdcf"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "77501bae9e0f330f",
+      "kind": "image",
+      "name": "svg-23",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/77501bae9e0f330f.svg",
+      "url": "inline-svg:77501bae9e0f330f"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "aa100253f495df9c",
+      "kind": "image",
+      "name": "svg-24",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/aa100253f495df9c.svg",
+      "url": "inline-svg:aa100253f495df9c"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "a6a3f39e6dafb70f",
+      "kind": "image",
+      "name": "svg-25",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/a6a3f39e6dafb70f.svg",
+      "url": "inline-svg:a6a3f39e6dafb70f"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "646d4b854eb4de5d",
+      "kind": "image",
+      "name": "svg-26",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/646d4b854eb4de5d.svg",
+      "url": "inline-svg:646d4b854eb4de5d"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "dc0b6c71c10e06b3",
+      "kind": "image",
+      "name": "svg-27",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/dc0b6c71c10e06b3.svg",
+      "url": "inline-svg:dc0b6c71c10e06b3"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "68ee01987e6b7938",
+      "kind": "image",
+      "name": "svg-28",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/68ee01987e6b7938.svg",
+      "url": "inline-svg:68ee01987e6b7938"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "755f38881a32ed2e",
+      "kind": "image",
+      "name": "svg-29",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/755f38881a32ed2e.svg",
+      "url": "inline-svg:755f38881a32ed2e"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "c4a34642a4fbc92b",
+      "kind": "image",
+      "name": "svg-30",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/c4a34642a4fbc92b.svg",
+      "url": "inline-svg:c4a34642a4fbc92b"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "f8d3e518da70d695",
+      "kind": "image",
+      "name": "svg-31",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/f8d3e518da70d695.svg",
+      "url": "inline-svg:f8d3e518da70d695"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "fad096028927653f",
+      "kind": "image",
+      "name": "svg-32",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/fad096028927653f.svg",
+      "url": "inline-svg:fad096028927653f"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "134d4fdd269fff76",
+      "kind": "image",
+      "name": "svg-33",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/134d4fdd269fff76.svg",
+      "url": "inline-svg:134d4fdd269fff76"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "8741bad5a2d73356",
+      "kind": "image",
+      "name": "svg-34",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/8741bad5a2d73356.svg",
+      "url": "inline-svg:8741bad5a2d73356"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "81efe7e8d504d613",
+      "kind": "image",
+      "name": "svg-35",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/81efe7e8d504d613.svg",
+      "url": "inline-svg:81efe7e8d504d613"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "14aaa5eb2fc56c09",
+      "kind": "image",
+      "name": "svg-36",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/14aaa5eb2fc56c09.svg",
+      "url": "inline-svg:14aaa5eb2fc56c09"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "ceb0416166f923e0",
+      "kind": "image",
+      "name": "svg-37",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/ceb0416166f923e0.svg",
+      "url": "inline-svg:ceb0416166f923e0"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "45db28043fd65708",
+      "kind": "image",
+      "name": "svg-38",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/45db28043fd65708.svg",
+      "url": "inline-svg:45db28043fd65708"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "8ebd0a25bc43d5b8",
+      "kind": "image",
+      "name": "svg-39",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/8ebd0a25bc43d5b8.svg",
+      "url": "inline-svg:8ebd0a25bc43d5b8"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "3fb04823f1b5f1e5",
+      "kind": "image",
+      "name": "svg-40",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/3fb04823f1b5f1e5.svg",
+      "url": "inline-svg:3fb04823f1b5f1e5"
+    },
+    {
+      "contentType": "image/svg+xml",
+      "id": "33b32772f027f45d",
+      "kind": "image",
+      "name": "svg-41",
+      "path": "C:\\Users\\HOMELA~1\\AppData\\Local\\Temp/browser-use/assets/5a500a48-d6e3-42e3-8c11-367a938584d4/33b32772f027f45d.svg",
+      "url": "inline-svg:33b32772f027f45d"
+    }
+  ],
+  "failures": [
+    {
+      "contentType": null,
+      "id": "33d488708b0e0a05",
+      "name": "favicon.ico",
+      "reason": "Loaded resource fetch failed: Asset bundling failed; page fetch failed: Browser Use encountered an error interacting with this webpage: TypeError: Failed to fetch\n    at s9e (<anonymous>:1:42)\n    at <anonymous>:1:371",
+      "url": "https://burp/favicon.ico"
+    },
+    {
+      "contentType": null,
+      "id": "d1d29dac62cd9116",
+      "name": "favicon.ico",
+      "reason": "Loaded resource fetch failed: Asset bundling failed; page fetch failed: Browser Use encountered an error interacting with this webpage: TypeError: Failed to fetch\n    at s9e (<anonymous>:1:42)\n    at <anonymous>:1:371",
+      "url": "https://zap/favicon.ico"
+    }
+  ]
+}
