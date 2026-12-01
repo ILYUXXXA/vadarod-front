@@ -16,10 +16,10 @@
   };
   var root = null;
   var initialized = false;
-  window.renderAgentPage = function () { return '<div id="agent-root" class="agent-root"></div>'; };
-  window.mountAgentPage = function () {
+  window.openAgentChat = function () {
     root = document.getElementById("agent-root");
-    if (!root) return;
+    if (!root) { root = document.createElement("div"); root.id = "agent-root"; document.body.appendChild(root); root.addEventListener("click", function (e) { if (e.target === root) root.classList.remove("open"); }); }
+    root.classList.add("open");
     if (!initialized) { initialized = true; bindRouteChanges(); checkSession(); }
     else render();
   };
@@ -163,7 +163,7 @@
   function loginView() {
     root.innerHTML =
       '<main class="login-wrap"><section class="login-card">' +
-      '<div class="brand"><span class="brand-mark">Б</span> Банк · рабочее пространство</div>' +
+      '<button class="agent-close login-close" id="close-agent-login" aria-label="Закрыть чат">×</button><div class="brand"><span class="brand-mark">Б</span> Банк · рабочее пространство</div>' +
       '<h1>Демо-сессия предпринимателя</h1>' +
       '<p>Посмотрите счета, движения и подготовку платежа. Локальный сценарий использует синтетические данные по контракту PRD. Отправки в банк нет.</p>' +
       '<div id="login-error">' + (state.error ? '<div class="error-box">' + escapeHtml(state.error) + "</div>" : "") + "</div>" +
@@ -172,6 +172,7 @@
       '<div style="height:12px"></div><button class="btn full" id="local-demo-button">Открыть локальную демосреду</button>' +
       '<p class="muted" style="font-size:10px;margin-bottom:0">При подключённом API используется POST /api/v2/session. Локальная демосреда сохраняется только в этом браузере.</p>' +
       "</section></main>";
+    document.getElementById("close-agent-login").onclick = function () { root.classList.remove("open"); };
     document.getElementById("login-button").onclick = realLogin;
     document.getElementById("local-demo-button").onclick = function () { restoreDemo(seed()); };
     document.getElementById("demo-code").addEventListener("keydown", function (e) { if (e.key === "Enter") realLogin(); });
@@ -387,7 +388,7 @@
     state.page = page;
     if (page === "chat") state.mobileView = "chat";
     else if (!opts.keepMobile) state.mobileView = "bank";
-    if (!opts.noHistory) {
+    if (!opts.noHistory && opts.keepRoute) {
       var path = routeForPage(page);
       history.pushState({ page: page }, "", path);
     }
@@ -418,19 +419,7 @@
     return '<button class="' + (state.page === page ? "active" : "") + '" data-nav="' + page + '"><span class="nav-ico">' + icon + "</span>" + label + "</button>";
   }
   function shell(body, title) {
-    var client = state.session && state.session.client || { name: "Демо-профиль" };
-    var date = state.session && state.session.business_date || DEMO_DAY;
-    root.innerHTML =
-      '<div class="shell"><main class="main ' + (state.mobileView === "chat" ? "chat-mode" : "") + '" id="main">' +
-      '<header class="topbar"><div class="page-heading">' + escapeHtml(title) + '</div>' +
-      '<nav class="agent-section-nav" aria-label="Разделы PRD">' +
-      navItem("overview", "▦", "Обзор") + navItem("statement", "▤", "Выписка") +
-      navItem("chat", "✦", "Диалог") + navItem("settings", "⚙", "Настройки") +
-      '</nav><div class="business-date">' + day(date) + '</div>' +
-      '<span class="agent-client">' + escapeHtml(client.name) + '</span></header>' +
-      '<div class="content"><div class="workspace"><section class="bank-view">' + body + "</section>" + chatPanel() + "</div></div>" +
-      '<nav class="mobile-tabs"><button class="' + (state.mobileView === "bank" ? "active" : "") + '" data-mobile="bank">Банк</button><button class="' + (state.mobileView === "chat" ? "active" : "") + '" data-mobile="chat">Диалог</button></nav>' +
-      "</main></div>";
+    root.innerHTML = '<div class="agent-chat-shell" role="dialog" aria-label="Чат с банковским помощником"><div class="chat-panel panel">' + chatPanel() + '</div></div>';
     bindShell();
   }
   function bindShell() {
@@ -438,15 +427,19 @@
     root.querySelectorAll("[data-action]").forEach(function (b) { b.onclick = function () { action(b.dataset.action); }; });
     root.querySelectorAll("[data-open-chat]").forEach(function (b) { b.onclick = function () { openChat(b.dataset.openChat); navigate("chat"); }; });
     root.querySelectorAll("[data-mobile]").forEach(function (b) { b.onclick = function () { state.mobileView = b.dataset.mobile; render(); }; });
+    root.querySelectorAll('input[name="tone"],input[name="verbosity"]').forEach(function (el) {
+      el.onchange = function () { updatePreference(el.name, el.value); };
+    });
     bindChat();
   }
   function chatPanel() {
     var chat = activeChat();
     var busy = state.runs.some(function (r) { return r.chat_id === state.activeChatId && ["queued", "running"].includes(r.status); });
     return '<aside class="chat-panel panel" aria-label="Диалог с агентом"><div class="chat-head"><span class="avatar">✦</span><div><h2>' +
-      escapeHtml(chat && chat.title || "Помощник предпринимателя") + '</h2><small>' + (state.mode === "mock" ? "Локальная демосреда" : "Подключено к /api/v2") +
-      '</small></div><span class="grow"></span><button aria-label="Новый диалог" title="Новый диалог" data-action="new-chat">＋</button><button aria-label="Настройки общения" title="Настройки" data-action="preferences">⚙</button></div>' +
+      escapeHtml(chat && chat.title || "Чат с помощником") + '</h2><small>' + (state.mode === "mock" ? "Демо" : "Подключено к /api/v2") +
+      '</small></div><span class="grow"></span><button aria-label="Настройки общения" title="Настройки общения" data-action="preferences">⚙</button><button aria-label="Закрыть чат" title="Закрыть чат" data-action="close-chat">×</button></div>' +
       '<div class="chat-list" id="chat-list">' + renderMessages() + "</div>" +
+      (state.preferencesOpen ? '<section class="agent-preferences"><button class="agent-preferences-close" data-action="close-preferences" aria-label="Закрыть настройки">×</button><b>Настройки ответа</b><div class="settings-grid"><label class="field">Тон<select class="text-input" name="tone">' + ["professional","neutral","friendly"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.tone===v?"selected":"")+'>'+prefLabels.tone[v]+'</option>';}).join("") + '</select></label><label class="field">Подробность<select class="text-input" name="verbosity">' + ["brief","detailed"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.verbosity===v?"selected":"")+'>'+prefLabels.verbosity[v]+'</option>';}).join("") + '</select></label></div></section>' : "") +
       (state.activity ? '<div class="follow-strip"><span>' + escapeHtml(state.activity) + '</span><button class="link-button" data-action="resume-agent">К действиям</button></div>' : "") +
       '<div class="follow-strip"><span>Показывать действия агента</span><button class="toggle" aria-checked="' + !!(state.session && state.session.preferences.follow_agent) + '" data-action="toggle-follow" role="switch" aria-label="Показывать действия агента"></button></div>' +
       '<div class="composer" id="composer"><div id="attachment-slot">' + renderAttachment() + '</div><textarea id="composer-text" maxlength="4000" placeholder="Напишите вопрос или поручение…" aria-label="Сообщение">' + escapeHtml(state.pendingText) + '</textarea>' +
@@ -798,11 +791,7 @@
   function render() {
     if (state.mode === "login" || state.mode === "boot") { loginView(); return; }
     parseRoute();
-    if (state.page === "overview") overviewView();
-    else if (state.page === "statement") statementView();
-    else if (state.page === "settings") settingsView();
-    else if (["transaction", "document", "payment", "obligation", "attachment"].includes(state.page)) detailView(state.page, state.localDetail || "");
-    else shell('<div class="panel"><h1>Диалог с агентом</h1><p class="muted">Ваш чат открыт справа.</p></div>', "Диалог");
+    shell("", "Чат");
     var list = document.getElementById("chat-list");
     if (list && !state.userScrolled) list.scrollTop = list.scrollHeight;
   }
@@ -1105,7 +1094,9 @@
   function action(name, el) {
     if (name === "menu") { state.sidebarOpen = !state.sidebarOpen; render(); return; }
     if (name === "new-chat") { if (state.mode === "mock") createChatMock(); else createChatHttp().then(function () { state.messages = []; state.runs = []; navigate("chat"); }).catch(showError); return; }
-    if (name === "preferences") { navigate("settings"); return; }
+    if (name === "preferences") { state.preferencesOpen = !state.preferencesOpen; render(); return; }
+    if (name === "close-preferences") { state.preferencesOpen = false; render(); return; }
+    if (name === "close-chat") { if (root) root.classList.remove("open"); return; }
     if (name === "logout") { logout(); return; }
     if (name === "profile") { modal("Демопрофиль", '<p>' + escapeHtml(state.session.client.name) + "</p><p>Бизнес-дата: " + day(state.session.business_date) + "</p><p>Сессия до " + time(state.session.expires_at) + "</p>", [{ text: "Закрыть", action: closeModal }]); return; }
     if (name === "toggle-follow") { updatePreference("follow_agent", !state.session.preferences.follow_agent); return; }
@@ -1130,7 +1121,7 @@
     if (name === "edit-payment") { var pay = state.payments[el.dataset.payment]; if (pay) { state.composerReplaceRunId = pay.run_id; state.pendingText = "Измени платёж для " + pay.recipient_name + ": "; navigate("chat"); var input = document.getElementById("composer-text"); if (input) input.focus(); } return; }
     if (name === "explain-payment") { sendMessage("Почему такой расчёт?", { kind: "payment", id: el.dataset.payment }, null, el.dataset.payment); return; }
     if (name === "repeat-transaction") { var t = state.transactions.find(function (x) { return x.id === el.dataset.id; }); sendMessage("Повтори этот платёж", { kind: "transaction", id: el.dataset.id }); if (t) navigate("chat"); return; }
-    if (name === "back") { if (state.routeBack) { history.pushState({}, "", state.routeBack); state.routeBack = ""; render(); } else { history.back(); } return; }
+    if (name === "back") { state.page = "chat"; state.localDetail = null; render(); return; }
     if (name === "attach") { document.getElementById("file-picker").click(); return; }
     if (name === "remove-file") { if (state.file && state.file.url) URL.revokeObjectURL(state.file.url); state.file = null; renderChat(); return; }
     if (name === "cancel-recording") {
@@ -1487,7 +1478,7 @@
     root.addEventListener("input", function (e) {
       if (e.target.id === "composer-text") state.pendingText = e.target.value;
     });
-    window.addEventListener("popstate", function () { if (root && root.isConnected) render(); });
+    window.addEventListener("popstate", function () { if (root && root.isConnected && root.classList.contains("open")) render(); });
+    window.addEventListener("keydown", function (e) { if (e.key === "Escape" && root && root.classList.contains("open")) root.classList.remove("open"); });
   }
-  if (document.getElementById("agent-root")) window.mountAgentPage();
 })();
