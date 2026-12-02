@@ -33,7 +33,7 @@
     from: "2026-11-01", to: "2026-12-02", direction: "",
     reconnectTimer: null, chatLoad: 0, pendingMessages: {}, decisions: {},
     questionBusy: false, sending: false, pendingText: "", composerReplaceRunId: null,
-    file: null, attachmentMap: {}, recording: null, eventSource: null, lastSeq: 0, settingsBusy: false,
+    file: null, formSource: null, formMode: false, attachmentMap: {}, recording: null, eventSource: null, lastSeq: 0, settingsBusy: false,
     activity: "", toastTimer: null, error: "", mockSeqs: {}, decisionKeys: {}, expiryTimers: {},
     historyOpen: false, chatCursor: null, deletingChat: false, expandedRuns: new Map(),
     drafts: {}, voiceError: "", paymentErrors: {}, unknownDecisions: {},
@@ -313,6 +313,7 @@
     saveDraft(state.pendingText);
     state.activeChatId = id;
     restoreDraft(id);
+    clearFormFiles();
     if (state.file && state.file.url) URL.revokeObjectURL(state.file.url);
     state.file = null;
     state.view = null;
@@ -544,7 +545,7 @@
     var active = document.activeElement;
     var inputFocused = active && active.id === "composer-text";
     var selection = inputFocused ? [active.selectionStart, active.selectionEnd] : null;
-    var oldDialog = root.querySelector(".agent-delete-dialog[open]");
+    var oldDialog = root.querySelector("dialog[open]");
     if (oldDialog) { renderChat(); return; }
     root.innerHTML = '<div class="agent-chat-shell" role="dialog" aria-modal="true" aria-label="Банковский помощник">' + chatPanel() + '</div>';
     bindChat();
@@ -620,6 +621,8 @@
       '<div id="agent-voice-error" role="alert">' + escapeHtml(state.voiceError) + '</div>' +
       '<div class="composer-row">' + iconButton("attach", "file", "Прикрепить файл") +
       '<input type="file" id="file-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
+      '<input type="file" id="form-source-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
+      (state.mode === "http" ? '<button class="btn small form-mode-toggle" aria-pressed="' + state.formMode + '" data-action="form-mode">Заполнить бланк</button>' : '') +
       iconButton("voice", "mic", "Начать диктовку", state.recording ? "hidden" : "") +
       '<span class="spacer"></span><span class="muted agent-composer-hint">Enter · отправить</span>' +
       '<button class="agent-send" aria-label="Отправить сообщение" title="Отправить сообщение" id="send-message"' + (busy ? " disabled" : "") + '>' + icon("send") + '</button></div></div></div></div></div>' +
@@ -627,9 +630,22 @@
       '<p>Диалог исчезнет из истории. Платёжные документы сохранятся.</p><div id="agent-delete-error" role="alert"></div>' +
       '<div class="card-actions"><button class="btn" data-action="cancel-delete" autofocus>Отмена</button><button class="btn danger" data-action="confirm-delete">Удалить чат</button></div></dialog></section>';
   }
+  function clearFormFiles() {
+    if (state.formSource?.url) URL.revokeObjectURL(state.formSource.url);
+    state.formSource = null;
+    state.formMode = false;
+  }
   function renderAttachment() {
-    if (!state.file) return "";
-    return '<div class="attached"><span>📄</span><span>' + escapeHtml(state.file.name) + " · " + Math.ceil(state.file.size / 1024) + ' КБ</span><span class="muted">' + escapeHtml(state.file.state || "Выбран") + '</span><button data-action="remove-file" aria-label="Убрать файл">×</button></div>';
+    var rows = [[state.file, state.formMode ? "Бланк" : "Файл", "remove-file"],
+                [state.formSource, "Источник данных", "remove-form-source"]].map(function (row) {
+      return row[0] ? '<div class="attached"><span>' + row[1] + '</span><span>' + escapeHtml(row[0].name) +
+        '</span><span class="muted">' + escapeHtml(row[0].state || "Выбран") + '</span><button data-action="' +
+        row[2] + '" aria-label="Убрать: ' + row[1] + '">×</button></div>' : "";
+    }).join("");
+    if (!state.formMode) return rows;
+    return rows + '<div class="form-entry"><span>Укажите поля и значения.</span>' +
+      (state.file ? '<button class="btn small" data-action="form-source">Прикрепить источник данных</button>' :
+        '<button class="btn small" data-action="attach">Прикрепить бланк</button>') + '</div>';
   }
   function messageById(id) { return state.messages.find(function (m) { return m.id === id; }); }
   function runById(id) { return state.runs.find(function (r) { return r.id === id; }); }
@@ -764,6 +780,14 @@
       return paymentCard(state.payments[pid]);
     }
     if (card.type === "extraction") return extractionCard(card.data);
+    if (card.type === "form_fill") {
+      var plan = card.data;
+      return '<section class="card-in-chat"><h3>Заполнение бланка</h3>' +
+        '<p>' + escapeHtml(plan.name) + '</p>' +
+        (plan.fields.length ? '<button class="btn primary" data-action="open-form-preview" data-card="' +
+          escapeHtml(card.id) + '">Проверить и скачать PNG</button>' : '') +
+        ((plan.skipped || []).length ? '<p class="muted">' + escapeHtml(plan.skipped.join(" · ")) + '</p>' : '') + '</section>';
+    }
     return "";
   }
   function forecastCard(f, place) {
@@ -1041,6 +1065,10 @@
     }
     text = String(text || "").trim();
     if (!text && !state.file && !retryKey) return;
+    if (state.formMode && !retryKey && !replay && (!state.file || !text)) {
+      showError(new Error("Прикрепите бланк и укажите, какие поля заполнить."));
+      return;
+    }
     if (isRunning() && !retryKey) { if (!explainRunId && !replay) saveDraft(text); toast("Команда будет доступна после завершения текущего шага."); return; }
     var waitingInput = state.runs.find(function (r) { return r.chat_id === state.activeChatId && r.status === "waiting_input" && r.question; });
     if (waitingInput && waitingInput.question.allow_text && text && !retryKey && !contextSource && !replaceRunId && !explainPaymentId && !explainRunId && !state.composerReplaceRunId) {
@@ -1083,27 +1111,32 @@
     state.sending = true;
     state.chatError = "";
     var file = state.file;
+    var formSource = state.formSource;
+    var fillForm = state.formMode || !!formSource;
     updateComposer();
     var attachmentIds = retryMessage ? (retryMessage.attachment_ids || []) : replay ? (replay.attachment_ids || []) : [];
     try {
       if (file && !retryMessage && !replay && !explainRunId && !explainPaymentId) {
-        if (state.mode === "http") {
-          if (!file.uploaded) {
-            file.state = "Загружаем…"; updateComposer();
-            var fd = new FormData();
-            fd.append("file", file.file);
-            var attachment = await request("/chats/" + encodeURIComponent(current.id) + "/attachments", { method: "POST", body: fd, idempotency: file.key });
-            file.uploaded = attachment.id;
-          }
-        } else {
-          file.uploaded = "att_" + file.key.slice(0, 8);
+        for (const upload of [file, formSource].filter(Boolean)) {
+          if (state.mode === "http") {
+            if (!upload.uploaded) {
+              upload.state = "Загружаем…"; updateComposer();
+              var fd = new FormData();
+              fd.append("file", upload.file);
+              var attachment = await request("/chats/" + encodeURIComponent(current.id) + "/attachments", { method: "POST", body: fd, idempotency: upload.key });
+              upload.uploaded = attachment.id;
+              upload.state = "Загружен";
+            }
+          } else upload.uploaded = "att_" + upload.key.slice(0, 8);
+          attachmentIds.push(upload.uploaded);
+          state.attachmentMap[upload.uploaded] = {name: upload.name, type: upload.type, size: upload.size, url: state.mode === "mock" ? upload.url : null};
         }
-        attachmentIds.push(file.uploaded);
-        state.attachmentMap[file.uploaded] = { name: file.name, type: file.type, size: file.size, url: state.mode === "mock" ? file.url : null };
       }
       if (state.activeChatId !== current.id) return;
       var key = retryKey || uuid();
+      if (!retryMessage && (fillForm || attachmentIds.length > 1) && !/^заполн/iu.test(text)) text = "Заполни бланк. " + text;
       var payload = retryMessage ? retryMessage.payload : { text: text, attachment_ids: attachmentIds };
+      if (!retryMessage && fillForm && attachmentIds.length) payload.fill_form = true;
       if (!retryMessage) {
         if (contextSource) payload.context_source = contextSource;
         if (replaceRunId) payload.replace_run_id = replaceRunId;
@@ -1120,6 +1153,7 @@
         saveDraft("");
         state.composerReplaceRunId = null;
         state.file = null;
+        clearFormFiles();
         if (file && file.url && state.mode === "http") URL.revokeObjectURL(file.url);
       }
       render();
@@ -1191,7 +1225,15 @@
     var error = document.getElementById("agent-error");
     var announcement = document.getElementById("agent-progress-announcement");
     var pendingPayment = document.getElementById("agent-pending-payment");
-    if (slot) slot.innerHTML = renderAttachment();
+    if (slot) {
+      var attachmentsMarkup = renderAttachment();
+      if (slot.innerHTML !== attachmentsMarkup) {
+        slot.innerHTML = attachmentsMarkup;
+        slot.querySelectorAll("[data-action]").forEach(function (item) {
+          item.onclick = function () { action(item.dataset.action, item); };
+        });
+      }
+    }
     if (send) {
       send.disabled = state.sending || state.loadingChat || isRunning() || !!state.recording || !(state.pendingText.trim() || state.file);
       send.innerHTML = state.sending ? '<span class="agent-spinner" aria-hidden="true"></span>' : icon("send");
@@ -1322,7 +1364,9 @@
     root.querySelectorAll("[data-source-kind]").forEach(function (b) { b.onclick = function () { openSource(b.dataset.sourceKind, b.dataset.sourceId); }; });
     root.querySelectorAll("[data-nav]").forEach(function (b) { b.onclick = function () { openSource(b.dataset.nav); }; });
     var picker = document.getElementById("file-picker");
-    if (picker) picker.onchange = function () { chooseFile(picker.files && picker.files[0]); };
+    if (picker) picker.onchange = function () { chooseFile(picker.files?.[0]); picker.value = ""; };
+    var dataPicker = document.getElementById("form-source-picker");
+    if (dataPicker) dataPicker.onchange = function () { chooseFile(dataPicker.files?.[0], true); dataPicker.value = ""; };
   }
   async function answerQuestion(runId, questionId, optionId, text) {
     if (state.questionBusy) return false;
@@ -1344,17 +1388,18 @@
     } catch (e) { showError(e); return false; }
     finally { state.questionBusy = false; }
   }
-  function chooseFile(file) {
+  function chooseFile(file, source) {
     if (!file || state.sending) return;
     var max = 10 * 1024 * 1024;
     var typeOk = ["application/pdf", "image/png", "image/jpeg"].includes(file.type) ||
       /\.(pdf|png|jpe?g)$/i.test(file.name);
     if (!typeOk) { toast("Можно прикрепить PDF, PNG или JPEG. Текст сообщения сохранён."); return; }
     if (file.size > max) { toast("Файл превышает 10 МиБ. Выберите другой; текст сообщения сохранён."); return; }
-    if (state.file && state.file.url) URL.revokeObjectURL(state.file.url);
+    var slot = source ? "formSource" : "file";
+    if (state[slot]?.url) URL.revokeObjectURL(state[slot].url);
     var url = null;
     if (file.type === "application/pdf" || file.type.indexOf("image/") === 0) url = URL.createObjectURL(file);
-    state.file = { file: file, name: file.name, size: file.size, type: file.type, url: url, key: uuid(), state: "Выбран" };
+    state[slot] = { file: file, name: file.name, size: file.size, type: file.type, url: url, key: uuid(), state: "Выбран" };
     renderChat();
   }
   function renderVoice() {
@@ -1608,6 +1653,32 @@
       return;
     }
     if (name === "attach") { document.getElementById("file-picker").click(); return; }
+    if (name === "form-mode") {
+      if (state.formMode) clearFormFiles();
+      else state.formMode = true;
+      el.setAttribute("aria-pressed", String(state.formMode));
+      renderChat();
+      return;
+    }
+    if (name === "form-source") { document.getElementById("form-source-picker").click(); return; }
+    if (name === "remove-form-source") {
+      if (state.formSource?.url) URL.revokeObjectURL(state.formSource.url);
+      state.formSource = null;
+      renderChat();
+      return;
+    }
+    if (name === "open-form-preview") {
+      var plan = state.messages.flatMap(function (message) { return message.cards || []; })
+        .find(function (card) { return card.id === el.dataset.card && card.type === "form_fill"; });
+      if (!plan || root.querySelector(".form-fill-dialog")) return;
+      var previewChat = state.activeChatId;
+      import("./form-fill.mjs").then(function (module) {
+        if (state.activeChatId === previewChat && root.classList.contains("open") && !root.querySelector(".form-fill-dialog")) {
+          module.showFormPreview(root, plan.data, API + "/attachments/" + encodeURIComponent(plan.data.attachment_id) + "/content");
+        }
+      }).catch(showError);
+      return;
+    }
     if (name === "remove-file") { if (state.file && state.file.url) URL.revokeObjectURL(state.file.url); state.file = null; renderChat(); return; }
     if (name === "cancel-recording") { cancelVoice(); return; }
     if (name === "finish-recording") { finishRecording(state.recording); return; }
@@ -1694,6 +1765,7 @@
     if (state.file && state.file.url) URL.revokeObjectURL(state.file.url);
     Object.values(state.attachmentMap).forEach(function (file) { if (file.url) URL.revokeObjectURL(file.url); });
     state.file = null;
+    clearFormFiles();
     state.attachmentMap = {};
     state.view = null;
     state.composerReplaceRunId = null;

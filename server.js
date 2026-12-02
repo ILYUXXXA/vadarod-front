@@ -10,6 +10,7 @@ const BACKEND = process.env.BACKEND_ORIGIN || "http://127.0.0.1:8000";
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
@@ -20,7 +21,7 @@ const MIME = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2"
 };
-const APP_FILES = new Set(["/index.html", "/agent.js", "/agent.css", "/assets/vendor/marked.umd.js"]);
+const APP_FILES = new Set(["/index.html", "/agent.js", "/agent.css", "/form-fill.mjs", "/assets/vendor/marked.umd.js", "/assets/vendor/pdfjs/pdf.min.mjs", "/assets/vendor/pdfjs/pdf.worker.min.mjs"]);
 
 function send(res, status, message) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
