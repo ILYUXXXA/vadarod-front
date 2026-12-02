@@ -14,6 +14,14 @@
       "use": "@vercel/static"
     },
     {
+      "src": "screen.js",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "screen.css",
+      "use": "@vercel/static"
+    },
+    {
       "src": "assets/sber-original/**",
       "use": "@vercel/static"
     },
