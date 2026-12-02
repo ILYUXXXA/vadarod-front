@@ -40,6 +40,7 @@
     stoppingRuns: {}, stopKeys: {}, screenUi: new Map(), refreshingPayments: new Map(),
   };
   var root = null;
+  var chatContent = null;
   var initialized = false;
   var spinner = '<span class="agent-spinner" aria-hidden="true"></span>';
   function initialize() {
@@ -47,8 +48,77 @@
     initialized = true;
     root = document.createElement("div");
     root.id = "agent-root";
+    root.innerHTML = '<div class="agent-resize-handle" role="separator" tabindex="0" aria-orientation="vertical"' +
+      ' aria-label="Ширина чата" aria-controls="agent-chat-content" title="Потяните, чтобы изменить ширину чата"></div>' +
+      '<div class="agent-chat-content" id="agent-chat-content"></div>';
+    chatContent = root.querySelector("#agent-chat-content");
     document.body.appendChild(root);
+    bindChatWidth(root.querySelector(".agent-resize-handle"));
     checkSession();
+  }
+  function bindChatWidth(handle) {
+    var storageKey = "vadarod-chat-width";
+    var styles = getComputedStyle(document.body);
+    var min = parseInt(styles.getPropertyValue("--copilot-min-width"), 10);
+    var max = parseInt(styles.getPropertyValue("--copilot-max-width"), 10);
+    var bank = parseInt(styles.getPropertyValue("--copilot-bank-width"), 10);
+    var width = 0;
+    var drag = null;
+    try { width = Number(localStorage.getItem(storageKey)); } catch (_) {}
+    if (!Number.isFinite(width) || width < min) width = 0;
+    if (width) document.body.style.setProperty("--copilot-preferred-width", width + "px");
+
+    function limit() {
+      return Math.max(min, Math.min(max, window.innerWidth - bank));
+    }
+    function visibleWidth() {
+      var preferred = width || parseInt(styles.getPropertyValue("--copilot-default-width"), 10);
+      return Math.max(min, Math.min(limit(), Math.round(preferred)));
+    }
+    function updateHandle() {
+      var current = visibleWidth();
+      handle.setAttribute("aria-valuemin", min);
+      handle.setAttribute("aria-valuemax", limit());
+      handle.setAttribute("aria-valuenow", current);
+      handle.setAttribute("aria-valuetext", current + " пикселей");
+    }
+    function setWidth(value) {
+      width = Math.max(min, Math.min(limit(), Math.round(value)));
+      document.body.style.setProperty("--copilot-preferred-width", width + "px");
+      updateHandle();
+    }
+    function saveWidth() {
+      try { localStorage.setItem(storageKey, String(width)); } catch (_) {}
+    }
+
+    handle.addEventListener("pointerdown", function (event) {
+      if (!event.isPrimary || event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, width: visibleWidth(), moved: false };
+      handle.setPointerCapture(event.pointerId);
+      root.classList.add("is-resizing");
+      handle.focus({ preventScroll: true });
+    });
+    handle.addEventListener("pointermove", function (event) {
+      if (drag?.id !== event.pointerId || (!drag.moved && event.clientX === drag.x)) return;
+      drag.moved = true;
+      setWidth(drag.width + drag.x - event.clientX);
+    });
+    handle.addEventListener("lostpointercapture", function (event) {
+      if (drag?.id !== event.pointerId) return;
+      if (drag.moved) saveWidth();
+      drag = null;
+      root.classList.remove("is-resizing");
+    });
+    handle.addEventListener("keydown", function (event) {
+      var current = visibleWidth();
+      var widths = { ArrowLeft: current + 32, ArrowRight: current - 32, Home: min, End: limit() };
+      if (!Object.hasOwn(widths, event.key)) return;
+      event.preventDefault();
+      setWidth(widths[event.key]);
+      saveWidth();
+    });
+    window.addEventListener("resize", updateHandle);
+    updateHandle();
   }
   window.openAgentChat = function () {
     initialize();
@@ -218,7 +288,7 @@
     return body;
   }
   function loginView() {
-    root.innerHTML =
+    chatContent.innerHTML =
       '<main class="login-wrap"><section class="login-card">' +
       '<button class="agent-close login-close" id="close-agent-login" aria-label="Закрыть чат">×</button><div class="brand"><span class="brand-mark">Б</span> Банк · рабочее пространство</div>' +
       '<h1>Демо-сессия предпринимателя</h1>' +
@@ -591,7 +661,7 @@
   function render(resetScroll) {
     if (!root || !root.classList.contains("open")) return;
     if (state.mode === "boot") {
-      root.innerHTML = '<div class="agent-chat-shell agent-boot"><span class="agent-loading" role="status">' + spinner + 'Открываем чат…</span></div>';
+      chatContent.innerHTML = '<div class="agent-chat-shell agent-boot"><span class="agent-loading" role="status">' + spinner + 'Открываем чат…</span></div>';
       return;
     }
     if (state.mode === "login") { loginView(); return; }
@@ -603,7 +673,7 @@
     var selection = inputFocused ? [active.selectionStart, active.selectionEnd] : null;
     var oldDialog = root.querySelector(".agent-delete-dialog[open]");
     if (oldDialog) { renderChat(); return; }
-    root.innerHTML = '<aside class="agent-chat-shell" aria-label="Банковский помощник">' + chatPanel() + '</aside>';
+    chatContent.innerHTML = '<aside class="agent-chat-shell" aria-label="Банковский помощник">' + chatPanel() + '</aside>';
     bindChat();
     updateComposer();
     if (resetScroll || atEnd) scrollMessages();

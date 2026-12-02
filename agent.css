@@ -539,7 +539,7 @@
 /* Docked copilot layout */
 #agent-root {
   inset: 58px 0 0 auto;
-  width: min(430px, 100vw);
+  width: var(--copilot-width, 430px);
   height: calc(100dvh - 58px);
   min-height: 0;
   display: none;
@@ -550,6 +550,47 @@
 
 #agent-root.open {
   display: flex;
+}
+
+#agent-root .agent-chat-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+#agent-root .agent-resize-handle {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 8;
+  width: 14px;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+#agent-root .agent-resize-handle::after {
+  content: "";
+  width: 3px;
+  height: 36px;
+  border-radius: 2px;
+  background: #677e75;
+}
+
+#agent-root .agent-resize-handle:hover,
+#agent-root.is-resizing .agent-resize-handle {
+  background: #138b6919;
+}
+
+#agent-root .agent-resize-handle:focus-visible {
+  outline: 2px solid var(--green-dark);
+  outline-offset: -2px;
+}
+
+#agent-root.is-resizing {
+  user-select: none;
 }
 
 #agent-root.open ~ .float-chat,
@@ -564,7 +605,8 @@ body.agent-open .float-chat {
   background: #fff;
 }
 
-#agent-root > .login-wrap {
+#agent-root .agent-chat-content > .login-wrap {
+  width: 100%;
   pointer-events: auto;
 }
 
@@ -739,9 +781,12 @@ body.agent-open .float-chat {
     box-shadow: none;
   }
 
-  #agent-root > .login-wrap {
-    width: 100%;
+  #agent-root .agent-chat-content > .login-wrap {
     height: 100dvh;
+  }
+
+  #agent-root .agent-resize-handle {
+    display: none;
   }
 
   body.agent-open #screen-agent-bar {
