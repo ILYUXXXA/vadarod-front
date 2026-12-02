@@ -467,6 +467,9 @@
 #agent-root .agent-record-dot { width: 8px; height: 8px; border-radius: 50%; background: #a72e38; flex: none; animation: agent-state-pulse .9s ease-out infinite alternate; }
 #agent-root #agent-voice-error:not(:empty) { padding: 3px 8px; color: #962d32; font-size: 13px; }
 #agent-root .agent-spinner { display: inline-block; vertical-align: middle; width: 15px; height: 15px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; flex: none; animation: agent-spin .75s linear infinite; }
+#agent-root .agent-loading { display: inline-flex; align-items: center; gap: 8px; }
+#agent-root .agent-boot { display: grid; place-items: center; }
+#agent-root button[aria-busy="true"] { cursor: progress; }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
 @keyframes agent-state-pulse { to { opacity: .43; } }
 #agent-root .payment-card .card-actions { gap: 7px; }

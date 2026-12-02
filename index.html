@@ -117,7 +117,11 @@
       minimumFractionDigits: 2, maximumFractionDigits: 2
     }) + ' ' + currency;
     const bankDate = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Minsk',dateStyle:'short',timeStyle:'short'});
+    const bankSpinner = '<span class="screen-loader small" aria-hidden="true"></span>';
     function bankLoginPrompt(title){
+      if(window.vadarodAgent?.loadingBankSession()){
+        return `<section class="card bank-login-prompt"><h2>${title}</h2><p class="bank-loading" role="status">${bankSpinner} Подключаемся к банку…</p></section>`;
+      }
       return `<section class="card bank-login-prompt"><h2>${title}</h2><p>Войдите в демосессию, чтобы увидеть банковские данные.</p>
         <button class="primary" type="button" data-screen-action="chat">Войти в демосессию</button></section>`;
     }
@@ -128,7 +132,8 @@
       return `<div class="balance-title">Всего доступно средств</div><div class="totals"><div class="total"><small>НА СЧЕТАХ В BYN</small><strong>${bankMoney(balances)}</strong></div></div>
         <section class="card account-panel" data-screen-target="overview"><div class="panel-head"><h2>Счета</h2>
         <label class="toggle-label"><input id="showHiddenAccounts" type="checkbox" ${state.showHidden?'checked':''}> Показать закрытые</label>
-        <button class="linkbtn bank-refresh" type="button" data-screen-action="refresh-accounts" aria-label="Обновить счета">⟳</button></div>
+        <button class="linkbtn bank-refresh" type="button" data-screen-action="refresh-accounts" aria-label="${bank.accountsLoading?'Обновляем счета':'Обновить счета'}"
+          ${bank.accountsLoading?'disabled aria-busy="true"':''}>${bank.accountsLoading?bankSpinner:'⟳'}</button></div>
         ${bank.accountError?`<p class="bank-read-error" role="status">${escapeHtml(bank.accountError)}</p>`:''}
         <div class="account-list">${visible.map(item=>`<div class="account" data-screen-target="account:${escapeHtml(item.id)}"><span class="currency">${escapeHtml(item.currency)}</span>
           <div><div class="account-no">${escapeHtml(item.name)}</div><div class="account-type">Счёт ••${escapeHtml(item.last_four)}${item.status==='closed'?' · Закрыт':''}</div></div>
@@ -139,7 +144,9 @@
       const data=bank.statement;
       const filters=data?.filters||{};
       const filled=data?.items||[];
-      const status=data?.loading?'Загружаем операции…':data?.error||'';
+      const updating=!!data?.loading;
+      const submitting=updating&&data.submitted;
+      const initialLoad=updating&&!data.loadingMore&&!submitting;
       const current=bank.accounts.find(item=>item.id===data?.accountId);
       return `<div class="wrap statement-wrap live-statement">
         <form data-live-statement-form><div class="filterbar live-bank-filters">
@@ -148,17 +155,18 @@
           <label class="field">По дату включительно<input name="through" type="date" value="${escapeHtml(data?.through||'')}" required></label>
           <label class="field">Направление<select name="direction">${[['','Все операции'],['debit','Списания'],['credit','Поступления']].map(([value,label])=>`<option value="${value}" ${(filters.direction||'')===value?'selected':''}>${label}</option>`).join('')}</select></label>
           ${filters.counterpartyId?`<label class="checkbox"><input type="checkbox" name="keep_counterparty" checked> Фильтр по контрагенту</label>`:''}
-        </div><button class="primary" type="submit" ${!current?'disabled':''}>Сформировать выписку</button>
-        <button class="linkbtn" type="button" data-screen-action="statement-reset">Сбросить фильтры</button></form>
-        ${status?`<p class="bank-read-error" role="status">${escapeHtml(status)} ${data?.error?'<button type="button" class="secondary" data-screen-action="retry">Повторить</button>':''}</p>`:''}
-        ${data&&!data.loading&&!data.error?`<section class="card statement-result screen-statement-card" data-screen-target="statement-table">
+        </div><button class="primary" type="submit" ${!current||updating?'disabled':''} ${submitting?'aria-busy="true"':''}>${submitting?bankSpinner+' Формируем выписку…':'Сформировать выписку'}</button>
+        <button class="linkbtn" type="button" data-screen-action="statement-reset" ${updating?'disabled':''}>Сбросить фильтры</button></form>
+        ${initialLoad?`<div class="card bank-loading bank-statement-loader" role="status">${bankSpinner} Загружаем операции…</div>`:''}
+        ${data?.error?`<p class="bank-read-error" role="status">${escapeHtml(data.error)} <button type="button" class="secondary" data-screen-action="retry">Повторить</button></p>`:''}
+        ${data&&(filled.length||(!updating&&!data.error))?`<section class="card statement-result screen-statement-card" data-screen-target="statement-table">
           <div class="row"><div><h2>Выписка по счетам</h2><span class="small">${escapeHtml(current?.name||'')} · ••${escapeHtml(current?.last_four||'')} · Операций: ${filled.length}</span></div>
           ${filled.length?'<button class="secondary" type="button" data-screen-action="statement-export">Скачать CSV</button>':''}</div>
           <div class="screen-table-wrap"><table class="screen-statement-table"><thead><tr><th>Дата</th><th>Операция</th><th>Контрагент</th><th>Сумма</th><th>Валюта</th></tr></thead><tbody>
           ${filled.map(item=>`<tr class="screen-transaction-row" data-screen-target="transaction:${escapeHtml(item.id)}" data-screen-transaction="${escapeHtml(item.id)}">
               <td>${bankDate.format(new Date(item.booked_at))}</td><td>${escapeHtml(item.purpose)}</td><td><button class="screen-transaction-link" type="button">${escapeHtml(item.counterparty_name||'Операция')}</button></td>
               <td class="${item.direction==='debit'?'screen-debit':'screen-credit'}">${item.direction==='debit'?'−':'+'}${bankMoney(item.amount_minor,item.currency)}</td><td>${escapeHtml(item.currency)}</td></tr>`).join('')||'<tr><td colspan="5"><div class="screen-empty">Операции не найдены</div></td></tr>'}
-          </tbody></table></div>${data.nextCursor?'<button class="secondary live-statement-more" type="button" data-screen-action="statement-more">Загрузить ещё</button>':''}</section>`:''}</div>`;
+          </tbody></table></div>${data.nextCursor&&!data.error?`<button class="secondary live-statement-more" type="button" data-screen-action="statement-more" ${data.loadingMore?'disabled aria-busy="true"':''}>${data.loadingMore?bankSpinner+' Загружаем операции…':'Загрузить ещё'}</button>`:''}</section>`:''}</div>`;
     }
     function statement(){
       const tabs=['ПО СЧЕТАМ','ПО КОРПОКАРТАМ','РЕЕСТР ОСТАТКОВ','ОТЧЕТ','ВЫПИСКА ПО РАСПИСАНИЮ'];

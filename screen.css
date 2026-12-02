@@ -10,6 +10,30 @@ body.agent-open {
   margin-left: auto;
 }
 
+.bank-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bank-statement-loader {
+  margin-top: 20px;
+  padding: 18px;
+}
+
+.screen-agent-bar:not(.is-loading) > .screen-loader,
+.screen-agent-bar.is-loading > .screen-agent-orbit {
+  display: none;
+}
+
+.screen-loader.small {
+  vertical-align: middle;
+}
+
+#app button[aria-busy="true"], #screen-agent-bar button[aria-busy="true"] {
+  cursor: progress;
+}
+
 .bank-read-error {
   margin: 12px 0;
   padding: 10px 14px;

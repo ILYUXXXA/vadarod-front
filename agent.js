@@ -37,10 +37,11 @@
     activity: "", toastTimer: null, error: "", mockSeqs: {}, decisionKeys: {}, expiryTimers: {},
     historyOpen: false, chatCursor: null, deletingChat: false, expandedRuns: new Map(),
     drafts: {}, voiceError: "", paymentErrors: {}, unknownDecisions: {},
-    stoppingRuns: {}, stopKeys: {}, screenUi: new Map(),
+    stoppingRuns: {}, stopKeys: {}, screenUi: new Map(), refreshingPayments: new Map(),
   };
   var root = null;
   var initialized = false;
+  var spinner = '<span class="agent-spinner" aria-hidden="true"></span>';
   function initialize() {
     if (initialized) return;
     initialized = true;
@@ -223,9 +224,12 @@
       '<h1>Демо-сессия предпринимателя</h1>' +
       '<p>Войдите, чтобы работать с агентом и синтетическими банковскими данными.</p>' +
       '<div id="login-error">' + (state.error ? '<div class="error-box">' + escapeHtml(state.error) + "</div>" : "") + "</div>" +
-      '<label class="field">Код демодоступа<input class="text-input" id="demo-code" autocomplete="one-time-code" placeholder="Код выдаёт организатор"></label>' +
-      '<button class="btn primary full" id="login-button">Войти</button>' +
-      '<div style="height:12px"></div><button class="btn full" id="local-demo-button">Открыть сценарий без сервера</button>' +
+      '<label class="field">Код демодоступа<input class="text-input" id="demo-code" autocomplete="one-time-code" placeholder="Код выдаёт организатор"' +
+      (state.signingIn ? ' disabled' : '') + '></label>' +
+      '<button class="btn primary full" id="login-button"' +
+      (state.signingIn ? ' disabled aria-busy="true">' + spinner + ' Входим…' : '>Войти') + '</button>' +
+      '<div style="height:12px"></div><button class="btn full" id="local-demo-button"' +
+      (state.signingIn ? ' disabled' : '') + '>Открыть сценарий без сервера</button>' +
       '<p class="muted" style="font-size:10px;margin-bottom:0">Сценарий без сервера использует заранее подготовленные ответы.</p>' +
       "</section></main>";
     document.getElementById("close-agent-login").onclick = closeChat;
@@ -235,17 +239,30 @@
     if (root.classList.contains("open")) document.getElementById("demo-code").focus();
   }
   async function realLogin() {
-    var code = document.getElementById("demo-code").value.trim();
+    if (state.signingIn) return;
+    var input = document.getElementById("demo-code");
+    var code = input.value.trim();
     var btn = document.getElementById("login-button");
-    if (!code.trim()) { state.error = "Введите код демодоступа."; loginView(); return; }
-    btn.disabled = true; btn.textContent = "Входим…";
+    if (!code) { state.error = "Введите код демодоступа."; loginView(); return; }
+    state.signingIn = true;
+    input.disabled = true;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.innerHTML = spinner + " Входим…";
+    document.getElementById("local-demo-button").disabled = true;
+    window.vadarodBank?.refresh();
     try {
       state.session = await request("/session", { method: "POST", body: JSON.stringify({ code: code }) });
       state.mode = "http";
       await bootstrapHttp();
     } catch (e) {
       state.error = e.body && e.body.message || "Вход не выполнен. Проверьте код и подключение.";
-      loginView();
+    } finally {
+      state.signingIn = false;
+      if (state.mode === "login") {
+        loginView();
+        window.vadarodBank?.refresh();
+      }
     }
   }
   async function bootstrapHttp() {
@@ -268,12 +285,16 @@
     }
   }
   async function checkSession() {
+    state.loadingBankSession = true;
     try {
       state.session = await request("/session");
       state.mode = "http";
       await bootstrapHttp();
     } catch (_) {
       state.mode = "login"; loginView();
+    } finally {
+      state.loadingBankSession = false;
+      if (state.mode === "login") window.vadarodBank?.refresh();
     }
   }
   function activeChat() {
@@ -299,15 +320,15 @@
   async function loadMoreChats() {
     if (!state.chatCursor || state.loadingMoreChats) return;
     state.loadingMoreChats = true;
+    refreshHistory();
     try {
       var page = await request("/chats?limit=20&cursor=" + encodeURIComponent(state.chatCursor));
       page.items.forEach(function (item) {
         if (!state.chats.some(function (chat) { return chat.id === item.id; })) state.chats.push(item);
       });
       state.chatCursor = page.next_cursor;
-      refreshHistory();
     } catch (error) { showError(error); }
-    finally { state.loadingMoreChats = false; }
+    finally { state.loadingMoreChats = false; refreshHistory(); }
   }
   async function switchChat(id) {
     if (id === state.activeChatId) {
@@ -357,13 +378,15 @@
   async function newChat() {
     if (state.creatingChat || state.recording) return;
     state.creatingChat = true;
+    refreshHistory();
+    updateComposer();
     try {
       var chat = await createChat();
       await switchChat(chat.id);
       var input = document.getElementById("composer-text");
       if (input) input.focus();
     } catch (e) { showError(e); }
-    finally { state.creatingChat = false; }
+    finally { state.creatingChat = false; refreshHistory(); updateComposer(); }
   }
   async function forgetChat(id) {
     state.chats = state.chats.filter(function (chat) { return chat.id !== id; });
@@ -392,7 +415,8 @@
     }
     state.deletingChat = true;
     confirm.disabled = true;
-    confirm.textContent = "Удаляем…";
+    confirm.setAttribute("aria-busy", "true");
+    confirm.innerHTML = spinner + " Удаляем…";
     error.textContent = "";
     try {
       if (state.mode === "http") await request("/chats/" + encodeURIComponent(chat.id), { method: "DELETE" });
@@ -406,6 +430,7 @@
     } finally {
       state.deletingChat = false;
       confirm.disabled = false;
+      confirm.removeAttribute("aria-busy");
       confirm.textContent = "Удалить чат";
     }
   }
@@ -566,7 +591,7 @@
   function render(resetScroll) {
     if (!root || !root.classList.contains("open")) return;
     if (state.mode === "boot") {
-      root.innerHTML = '<div class="agent-chat-shell" role="status">Открываем чат…</div>';
+      root.innerHTML = '<div class="agent-chat-shell agent-boot"><span class="agent-loading" role="status">' + spinner + 'Открываем чат…</span></div>';
       return;
     }
     if (state.mode === "login") { loginView(); return; }
@@ -620,13 +645,16 @@
   }
   function renderHistory() {
     return '<div class="agent-history-head"><span>Диалоги</span>' +
-      iconButton("new-chat", "plus", "Новый диалог") + '</div>' +
+      (state.creatingChat
+        ? '<button type="button" class="agent-icon-button" data-action="new-chat" disabled aria-busy="true" aria-label="Создаём диалог">' + spinner + '</button>'
+        : iconButton("new-chat", "plus", "Новый диалог")) + '</div>' +
       (state.chats.length ? '<ul class="agent-chat-history">' + state.chats.map(function (chat) {
         return '<li><button class="agent-history-item" data-chat-id="' + escapeHtml(chat.id) + '"' +
           (chat.id === state.activeChatId ? ' aria-current="true"' : '') + ' title="' + escapeHtml(chat.title) + '">' +
           icon("chat") + '<span>' + escapeHtml(chat.title) + '</span></button></li>';
       }).join("") + '</ul>' : '<p class="agent-history-empty">Здесь будут ваши диалоги.</p>') +
-      (state.chatCursor ? '<button class="link-button agent-more-chats" data-action="more-chats">Показать ещё</button>' : '');
+      (state.chatCursor ? '<button class="link-button agent-more-chats" data-action="more-chats"' +
+        (state.loadingMoreChats ? ' disabled aria-busy="true">' + spinner + ' Загружаем диалоги…' : '>Показать ещё') + '</button>' : '');
   }
   function currentActiveRun() {
     return state.runs.find(function (run) {
@@ -653,12 +681,30 @@
       '<div class="agent-control-copy"><b>' + escapeHtml(label) + '</b><small>' +
       (agentFollowEnabled() ? "Курсор следует за действиями" : "Автопереходы выключены") + '</small></div>' +
       (run && window.vadarodScreen ? '<button class="agent-control-button" data-action="show-screen" data-run="' + escapeHtml(run.id) + '">На экране</button>' : "") +
-      '<button class="agent-follow-button" data-action="toggle-follow" aria-pressed="' + agentFollowEnabled() + '" title="' +
+      '<button class="agent-follow-button" data-action="toggle-follow" ' + (state.settingsBusy || state.loggingOut ? 'disabled ' : '') +
+      (state.settingsBusy === "follow_agent" ? 'aria-busy="true" aria-label="Сохраняем показ действий" ' : '') +
+      'aria-pressed="' + agentFollowEnabled() + '" title="' +
       (agentFollowEnabled() ? "Скрыть автопереходы и курсор" : "Показывать действия агента на экране") + '">' +
-      icon(agentFollowEnabled() ? "eye" : "eyeoff") + '</button>' +
-      (run ? '<button class="agent-stop-button" data-action="stop-run" data-run="' + escapeHtml(run.id) + '" ' + (stopping ? "disabled" : "") + '>' +
-        icon("stop") + '<span>' + (stopping ? "Останавливаю…" : "Остановить") + '</span></button>' : "") +
+      (state.settingsBusy === "follow_agent" ? spinner : icon(agentFollowEnabled() ? "eye" : "eyeoff")) + '</button>' +
+      (run ? '<button class="agent-stop-button" data-action="stop-run" data-run="' + escapeHtml(run.id) + '" ' + (stopping ? 'disabled aria-busy="true"' : "") + '>' +
+        (stopping ? spinner : icon("stop")) + '<span>' + (stopping ? "Останавливаю…" : "Остановить") + '</span></button>' : "") +
       '</div>';
+  }
+  function renderPreferences() {
+    if (!state.preferencesOpen) return "";
+    var disabled = state.settingsBusy || state.loggingOut ? " disabled" : "";
+    var fields = [["tone", "Тон"], ["verbosity", "Подробность"]].map(function ([key, label]) {
+      var options = Object.keys(prefLabels[key]).map(function (value) {
+        return '<option value="' + value + '"' + (state.session.preferences[key] === value ? " selected" : "") + '>' +
+          prefLabels[key][value] + '</option>';
+      }).join("");
+      return '<label class="field">' + label + '<select class="text-input" name="' + key + '"' + disabled + '>' + options + '</select></label>';
+    }).join("");
+    return '<section class="agent-preferences" aria-label="Настройки ответа"><div class="agent-preferences-head"><strong>Настройки ответа</strong>' +
+      iconButton("close-preferences", "close", "Закрыть настройки") + '</div><div class="settings-grid">' + fields + '</div>' +
+      (state.settingsBusy && state.settingsBusy !== "follow_agent" ? '<p class="agent-loading" role="status">' + spinner + 'Сохраняем настройку…</p>' : '') +
+      '<button class="btn small" data-action="logout"' + disabled + (state.loggingOut ? ' aria-busy="true">' + spinner + ' Выходим…' : '>Выйти из демосессии') +
+      '</button></section>';
   }
   function chatPanel() {
     var chat = activeChat();
@@ -675,8 +721,7 @@
       '<div class="agent-conversation"><div class="chat-list" id="chat-list" aria-label="Переписка"' + (state.view ? ' hidden' : '') + '>' + renderMessages() + '</div>' +
       '<div class="agent-visually-hidden" id="agent-progress-announcement" role="status">' + escapeHtml(progressAnnouncement()) + '</div>' +
       '<div class="chat-list agent-source" id="agent-source"' + (state.view ? '' : ' hidden') + '>' + (state.view ? sourceView() : '') + '</div>' +
-      (state.preferencesOpen ? '<section class="agent-preferences" aria-label="Настройки ответа"><div class="agent-preferences-head"><strong>Настройки ответа</strong>' +
-        iconButton("close-preferences", "close", "Закрыть настройки") + '</div><div class="settings-grid"><label class="field">Тон<select class="text-input" name="tone">' + ["professional","neutral","friendly"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.tone===v?"selected":"")+'>'+prefLabels.tone[v]+'</option>';}).join("") + '</select></label><label class="field">Подробность<select class="text-input" name="verbosity">' + ["brief","detailed"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.verbosity===v?"selected":"")+'>'+prefLabels.verbosity[v]+'</option>';}).join("") + '</select></label></div><button class="btn small" data-action="logout">Выйти из демосессии</button></section>' : "") +
+      renderPreferences() +
       '<div id="agent-status" class="agent-status" role="status">' + escapeHtml(state.activity || state.notice) + '</div>' +
       '<div id="agent-error" role="alert">' + (state.chatError ? '<p class="error-box">' + escapeHtml(state.chatError) + '</p>' : '') + '</div>' +
       '<div class="composer" id="composer"' + (state.view ? ' hidden' : '') + '><div class="agent-composer-inner">' +
@@ -695,7 +740,9 @@
   }
   function renderAttachment() {
     if (!state.file) return "";
-    return '<div class="attached"><span>📄</span><span>' + escapeHtml(state.file.name) + " · " + Math.ceil(state.file.size / 1024) + ' КБ</span><span class="muted">' + escapeHtml(state.file.state || "Выбран") + '</span><button data-action="remove-file" aria-label="Убрать файл">×</button></div>';
+    var uploading = state.file.state === "Загружаем…";
+    return '<div class="attached"><span>📄</span><span>' + escapeHtml(state.file.name) + " · " + Math.ceil(state.file.size / 1024) + ' КБ</span><span class="muted" role="status">' +
+      (uploading ? spinner + " " : "") + escapeHtml(state.file.state || "Выбран") + '</span><button data-action="remove-file" aria-label="Убрать файл"' + (uploading ? " disabled" : "") + '>×</button></div>';
   }
   function messageById(id) { return state.messages.find(function (m) { return m.id === id; }); }
   function runById(id) { return state.runs.find(function (r) { return r.id === id; }); }
@@ -795,12 +842,19 @@
   }
   function renderQuestion(run) {
     var q = run.question;
+    var pending = state.questionBusy?.questionId === q.id ? state.questionBusy : null;
+    var disabled = pending ? " disabled" : "";
     return '<section class="card-in-chat"><h3>Нужно уточнение</h3><p>' + escapeHtml(q.text) + "</p>" +
       (q.options && q.options.length ? '<div class="question-options">' + q.options.map(function (o) {
-        return '<button data-answer-run="' + escapeHtml(run.id) + '" data-question="' + escapeHtml(q.id) + '" data-option="' + escapeHtml(o.id) + '">' +
-          '<b>' + escapeHtml(o.label) + "</b>" + (o.detail ? '<br><span class="muted">' + escapeHtml(o.detail) + "</span>" : "") + "</button>";
+        var selected = pending?.optionId === o.id;
+        return '<button data-answer-run="' + escapeHtml(run.id) + '" data-question="' + escapeHtml(q.id) + '" data-option="' + escapeHtml(o.id) + '"' +
+          disabled + (selected ? ' aria-busy="true">' + spinner + ' ' : '>') + '<b>' + escapeHtml(o.label) + "</b>" +
+          (o.detail ? '<br><span class="muted">' + escapeHtml(o.detail) + "</span>" : "") + "</button>";
       }).join("") + "</div>" : "") +
-      (q.allow_text ? '<div class="actions-row" style="margin-top:8px"><input class="text-input" data-answer-text="' + escapeHtml(run.id) + '" aria-label="Ответ на уточнение" placeholder="Уточните значение" style="flex:1"><button class="btn small" data-answer-submit="' + escapeHtml(run.id) + '" data-question="' + escapeHtml(q.id) + '">Ответить</button></div>' : "") + "</section>";
+      (q.allow_text ? '<div class="actions-row" style="margin-top:8px"><input class="text-input" data-answer-text="' + escapeHtml(run.id) +
+        '" aria-label="Ответ на уточнение" placeholder="Уточните значение" style="flex:1" value="' + escapeHtml(pending?.text || "") + '"' + disabled +
+        '><button class="btn small" data-answer-submit="' + escapeHtml(run.id) + '" data-question="' + escapeHtml(q.id) + '"' + disabled +
+        (pending && !pending.optionId ? ' aria-busy="true">' + spinner + ' Отправляем…' : '>Ответить') + '</button></div>' : "") + "</section>";
   }
   function renderSources(sources) {
     return '<div class="source-list">' + sources.map(function (s) {
@@ -888,7 +942,7 @@
     cancelled: ["Отменён", ""], superseded: ["Заменён новым предпросмотром", ""], expired: ["Срок подтверждения истёк", "error"]
   };
   function paymentCard(p) {
-    if (!p) return '<section class="card-in-chat"><h3>Предпросмотр платежа</h3><p>Загружаем актуальное состояние…</p></section>';
+    if (!p) return '<section class="card-in-chat"><h3>Предпросмотр платежа</h3><p class="agent-loading" role="status">' + spinner + 'Загружаем актуальное состояние…</p></section>';
     var st = STATUS[p.status] || [p.bank_status_label || p.status, ""];
     var valid = p.status === "pending_confirmation" && new Date(p.expires_at).getTime() > Date.now();
     var uncertain = isUnknownPayment(p.id);
@@ -914,7 +968,9 @@
           '<p class="muted">Реквизиты и решение находятся на банковском экране. Агент не может подтвердить платёж самостоятельно.</p>';
       }
     } else if (["reconciling", "submitting", "accepted", "awaiting_second_signature"].includes(p.status)) {
-      html += '<div class="card-actions"><button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '">Обновить статус</button>' +
+      var refreshing = state.refreshingPayments.has(p.id);
+      html += '<div class="card-actions"><button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '"' +
+        (refreshing ? ' disabled aria-busy="true">' + spinner + ' Обновляем статус…' : '>Обновить статус') + '</button>' +
         (p.document_id ? '<button class="btn" data-source-kind="document" data-source-id="' + escapeHtml(p.document_id) + '">Открыть документ</button>' : "") + "</div>";
     } else if (p.status === "executed" && p.receipt) {
       html += kv("Исполнен", time(p.receipt.executed_at)) + kv("Остаток после операции", rub(p.receipt.ledger_after_minor)) +
@@ -966,22 +1022,25 @@
   async function updatePreference(key, value) {
     var map = { professional: "professional", neutral: "neutral", friendly: "friendly", brief: "brief", detailed: "detailed" };
     var val = map[value] || value;
-    var old = state.session.preferences[key];
     if (state.mode === "mock") {
       state.session.preferences[key] = val; saveLocal();
       if (key === "follow_agent" && window.vadarodScreen) window.vadarodScreen.followPreferenceChanged(val);
       toast("Настройка сохранена"); render(); return;
     }
-    if (state.settingsBusy) return;
-    state.settingsBusy = true;
+    if (state.settingsBusy || state.loggingOut) return;
+    var session = state.session;
+    state.settingsBusy = key;
+    render();
     try {
       var body = {}; body[key] = val;
-      state.session.preferences = await request("/preferences", { method: "PATCH", body: JSON.stringify(body) });
+      var preferences = await request("/preferences", { method: "PATCH", body: JSON.stringify(body) });
+      if (state.session !== session) return;
+      session.preferences = preferences;
       if (key === "follow_agent" && window.vadarodScreen) window.vadarodScreen.followPreferenceChanged(val);
-      render(); toast("Настройка сохранена");
+      toast("Настройка сохранена");
     } catch (e) {
-      state.session.preferences[key] = old; render(); showError(e);
-    } finally { state.settingsBusy = false; }
+      if (state.session === session) showError(e);
+    } finally { state.settingsBusy = false; render(); }
   }
   var sourceTitles = {
     overview: "Счета", account: "Счёт", statement: "Выписка", transaction: "Операция",
@@ -991,7 +1050,7 @@
     var view = state.view;
     var heading = '<div class="agent-source-head"><button class="btn small" data-action="back">К диалогу</button><h2>' +
       sourceTitles[view.kind] + '</h2></div>';
-    if (view.loading) return heading + '<p role="status">Загружаем данные…</p>';
+    if (view.loading) return heading + '<p class="agent-loading" role="status">' + spinner + 'Загружаем данные…</p>';
     if (view.error) return heading + '<p class="error-box" role="alert">' + escapeHtml(view.error) + '</p><button class="btn" data-action="retry-source">Повторить чтение</button>';
     var item = view.item;
     if (view.kind === "overview" || view.kind === "account") {
@@ -1159,6 +1218,8 @@
     if (!current) {
       if (state.creatingChat) return;
       state.creatingChat = true;
+      refreshHistory();
+      updateComposer();
       try {
         current = await createChat();
         saveDraft("");
@@ -1169,7 +1230,7 @@
       } catch (error) {
         showError(error);
         return;
-      } finally { state.creatingChat = false; }
+      } finally { state.creatingChat = false; refreshHistory(); updateComposer(); }
     }
     var retryMessage = retryKey && state.pendingMessages[retryKey];
     if (retryKey && (!retryMessage || retryMessage.chat_id !== current.id)) return;
@@ -1286,9 +1347,11 @@
     var pendingPayment = document.getElementById("agent-pending-payment");
     if (slot) slot.innerHTML = renderAttachment();
     if (send) {
-      send.disabled = state.sending || state.loadingChat || isRunning() || isStoppingCurrent() || !!state.recording || !(state.pendingText.trim() || state.file);
-      send.innerHTML = state.sending ? '<span class="agent-spinner" aria-hidden="true"></span>' : icon("send");
-      send.setAttribute("aria-label", state.sending ? "Отправляем сообщение" : "Отправить сообщение");
+      var sending = state.sending || state.creatingChat;
+      send.disabled = sending || state.loadingChat || isRunning() || isStoppingCurrent() || !!state.recording || !(state.pendingText.trim() || state.file);
+      send.innerHTML = sending ? spinner : icon("send");
+      send.setAttribute("aria-busy", String(sending));
+      send.setAttribute("aria-label", state.creatingChat ? "Создаём диалог" : state.sending ? "Отправляем сообщение" : "Отправить сообщение");
     }
     var voicePanel = document.getElementById("agent-voice-panel");
     var voiceError = document.getElementById("agent-voice-error");
@@ -1421,7 +1484,8 @@
   }
   async function answerQuestion(runId, questionId, optionId, text) {
     if (state.questionBusy) return false;
-    state.questionBusy = true;
+    state.questionBusy = { questionId: questionId, optionId: optionId, text: text };
+    renderChat();
     var chatId = state.activeChatId;
     var body = { question_id: questionId };
     if (optionId) body.option_id = optionId;
@@ -1431,13 +1495,24 @@
     if (!attempt || attempt.runId !== runId || attempt.body !== encoded) {
       attempt = state.answerAttempt = { runId: runId, body: encoded, key: uuid() };
     }
+    var accepted = false;
     try {
       if (state.mode === "mock") mockAnswer(runId, questionId, optionId, text);
       else await request("/runs/" + encodeURIComponent(runId) + "/answers", { method: "POST", body: encoded, idempotency: attempt.key });
       state.answerAttempt = null;
+      accepted = true;
       return state.activeChatId === chatId;
     } catch (e) { showError(e); return false; }
-    finally { state.questionBusy = false; }
+    finally {
+      state.questionBusy = false;
+      if (state.activeChatId === chatId) {
+        renderChat();
+        if (!accepted && text) {
+          var input = root.querySelector('[data-answer-text="' + CSS.escape(runId) + '"]');
+          if (input) input.value = text;
+        }
+      }
+    }
   }
   function chooseFile(file) {
     if (!file || state.sending) return;
@@ -1798,19 +1873,34 @@
     delete state.unknownDecisions[id];
     try { sessionStorage.removeItem("vadarod-payment-unknown:" + id); } catch (_) {}
   }
-  async function refreshPayment(id) {
-    if (state.mode === "http") {
+  function refreshPayment(id) {
+    if (state.mode !== "http") {
+      if (state.payments[id]) renderChat();
+      return Promise.resolve(state.payments[id]);
+    }
+    if (state.refreshingPayments.has(id)) return state.refreshingPayments.get(id);
+    var session = state.session;
+    var refresh = (async function () {
       try {
         var p = await request("/payments/" + encodeURIComponent(id));
+        if (state.session !== session) return;
         upsertPayment(p);
-        renderChat();
         return state.payments[id];
       }
       catch (e) {
+        if (state.session !== session) return;
         if (e.status === 401) showError(e);
-        else { state.paymentErrors[id] = "Статус не обновился. Проверьте подключение и попробуйте снова."; renderChat(); }
+        else state.paymentErrors[id] = "Статус не обновился. Проверьте подключение и попробуйте снова.";
+      } finally {
+        if (state.refreshingPayments.get(id) === refresh) state.refreshingPayments.delete(id);
+        window.vadarodScreen?.updatePayment(state.payments[id]);
+        renderChat();
       }
-    } else if (state.payments[id]) renderChat();
+    }());
+    state.refreshingPayments.set(id, refresh);
+    window.vadarodScreen?.updatePayment(state.payments[id]);
+    renderChat();
+    return refresh;
   }
   async function decidePayment(id, decision, version) {
     var p = state.payments[id];
@@ -1859,6 +1949,7 @@
     state.transactions = [];
     state.runs = [];
     state.payments = {};
+    state.refreshingPayments.clear();
     state.stepActions.clear();
     state.pendingMessages = {};
     state.decisionKeys = {};
@@ -1885,8 +1976,12 @@
     if (window.vadarodScreen) window.vadarodScreen.reset();
   }
   async function logout() {
+    if (state.loggingOut || state.settingsBusy) return;
+    state.loggingOut = true;
+    render();
     try { if (state.mode === "http") await request("/session", { method: "DELETE" }); }
     catch (e) { if (e.status !== 401) { showError(e); return; } }
+    finally { state.loggingOut = false; render(); }
     resetSession();
     state.error = "";
     loginView();
@@ -2188,12 +2283,13 @@
   window.vadarodAgent = {
     initialize: initialize,
     usesMockData: function () { return state.mode === "mock"; },
+    loadingBankSession: function () { return state.mode === "boot" || state.loadingBankSession || state.signingIn; },
     decidePayment: decidePayment,
     refreshPayment: refreshPayment,
     cachePayment: upsertPayment,
     getPayment: function (id) { return state.payments[id]; },
     paymentDecisionState: function (id) {
-      return { uncertain: isUnknownPayment(id), error: state.paymentErrors[id] };
+      return { uncertain: isUnknownPayment(id), error: state.paymentErrors[id], refreshing: state.refreshingPayments.has(id) };
     },
     stopRun: stopRun,
     followAgentEnabled: agentFollowEnabled,

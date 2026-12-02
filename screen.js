@@ -3,6 +3,7 @@
   "use strict";
 
   var API = "/api/v2";
+  var spinner = '<span class="screen-loader small" aria-hidden="true"></span>';
   var state = {
     session: null,
     accounts: [],
@@ -148,6 +149,14 @@
     var session = state.session;
     if (!session) return;
     var requestId = state.accountRequest = (state.accountRequest || 0) + 1;
+    state.accountsLoading = true;
+    var button = document.querySelector('[data-screen-action="refresh-accounts"]');
+    if (button) {
+      button.disabled = true;
+      button.setAttribute("aria-label", "Обновляем счета");
+      button.setAttribute("aria-busy", "true");
+      button.innerHTML = spinner;
+    }
     try {
       var snapshot = await request("/accounts");
       if (state.session !== session || requestId !== state.accountRequest) return;
@@ -157,6 +166,7 @@
       if (state.session !== session || requestId !== state.accountRequest) return;
       state.accountError = readableError(error);
     }
+    state.accountsLoading = false;
     if (state.kind === "overview") {
       var highlighted = state.focusTarget?.dataset.screenTarget;
       window.vadarodBank.refresh();
@@ -206,17 +216,23 @@
     var accountId = action.account_id || state.accountId || state.accounts[0]?.id;
     var filters = statementFilters(action);
     var previous = options.append ? state.statement : null;
-    var navigation = startNavigation();
+    var navigation = startNavigation(options.automatic ? "Загружаю операции…" : "");
     state.kind = "statement";
     var data = {
       accountId: accountId,
       filters: filters,
       through: shiftDay(filters.to, -1),
       items: previous?.items || [],
-      nextCursor: null,
+      nextCursor: previous?.nextCursor || null,
       loading: true,
+      loadingMore: !!previous,
+      submitted: !!options.submitted,
     };
     state.statement = data;
+    state.retry = function () {
+      if (previous) state.statement = previous;
+      return showStatement(action, label, Object.assign({}, options, { automatic: false }));
+    };
     if (!options.automatic || window.vadarodBank.currentPage() === "statement") {
       window.vadarodBank.renderPage("statement");
     }
@@ -235,6 +251,7 @@
       }
       data.nextCursor = result.next_cursor || null;
       data.loading = false;
+      data.loadingMore = false;
       window.vadarodBank.renderPage("statement");
       if (options.focus === false) return true;
       var target = options.transactionId ? "transaction:" + options.transactionId : "statement-table";
@@ -242,20 +259,19 @@
     } catch (error) {
       if (navigation !== state.navigation) return false;
       data.loading = false;
+      data.loadingMore = false;
       data.error = error.status || error instanceof TypeError ? readableError(error) : error.message;
-      state.retry = function () {
-        if (previous) state.statement = previous;
-        return showStatement(action, label, Object.assign({}, options, { automatic: false }));
-      };
       window.vadarodBank.renderPage("statement");
       return false;
+    } finally {
+      finishNavigation(navigation);
     }
   }
 
   async function showTransaction(action, label, automatic) {
     var transactionId = action.transaction_id || action.id;
     if (!transactionId) return false;
-    var navigation = startNavigation();
+    var navigation = startNavigation(automatic ? "Загружаю операцию…" : "");
     if (!automatic) loadingScreen("Операция", "Проверяю найденную операцию");
     try {
       var transaction = await request("/transactions/" + encodeURIComponent(transactionId), state.navigationRequest.signal);
@@ -278,6 +294,8 @@
       if (navigation !== state.navigation) return false;
       errorScreen("Операция", readableError(error), function () { return showTransaction(action, label); });
       return false;
+    } finally {
+      finishNavigation(navigation);
     }
   }
 
@@ -296,7 +314,7 @@
 
   async function showPayment(paymentId, label, automatic, suppliedPayment) {
     if (!paymentId || !state.session) return false;
-    var navigation = startNavigation();
+    var navigation = startNavigation(automatic && !suppliedPayment ? "Загружаю платёж…" : "");
     state.paymentId = paymentId;
     state.payment = null;
     state.paymentOpening = true;
@@ -317,6 +335,8 @@
         return showPayment(paymentId, label);
       });
       return false;
+    } finally {
+      finishNavigation(navigation);
     }
   }
 
@@ -326,6 +346,8 @@
     var status = paymentStatuses[payment.status] || [payment.bank_status_label || payment.status, ""];
     var deciding = state.decisions[payment.id] || "";
     var decisionState = window.vadarodAgent.paymentDecisionState(payment.id);
+    var refreshButton = '<button class="secondary" type="button" data-payment-action="refresh" data-payment-id="' + escapeHtml(payment.id) + '"' +
+      (decisionState.refreshing ? ' disabled aria-busy="true">' + spinner + ' Обновляем статус…' : '>Обновить статус') + '</button>';
     var valid = payment.status === "pending_confirmation" &&
       new Date(payment.expires_at).getTime() > Date.now();
     var source = payment.source
@@ -342,9 +364,9 @@
         (deciding === "cancel" ? '<span class="screen-loader small"></span> Отменяем…' : "Отменить") + '</button></div>' +
         '<p class="screen-payment-consent">Подтверждение относится только к показанной версии ' + payment.version + '. Агент не может нажать эту кнопку.</p>' +
         (decisionState.uncertain ? '<p role="status">Ответ на отправку потерян. Проверьте текущий статус платежа.</p>' +
-          '<button class="secondary" type="button" data-payment-action="refresh" data-payment-id="' + escapeHtml(payment.id) + '">Обновить статус</button>' : "");
+          refreshButton : "");
     } else if (["submitting", "reconciling", "accepted", "awaiting_second_signature"].includes(payment.status)) {
-      actions = '<div class="screen-payment-actions"><button class="secondary" type="button" data-payment-action="refresh" data-payment-id="' + escapeHtml(payment.id) + '">Обновить статус</button></div>';
+      actions = '<div class="screen-payment-actions">' + refreshButton + '</div>';
     } else if (payment.status === "executed" && payment.receipt) {
       actions = '<div class="screen-payment-actions">' +
         '<button class="secondary" type="button" data-payment-action="transaction" data-id="' + escapeHtml(payment.receipt.transaction_id) + '" data-account="' + escapeHtml(payment.account_id) + '">Открыть движение</button>' +
@@ -407,7 +429,7 @@
         direction: values.get("direction"),
         counterparty_id: values.has("keep_counterparty") ? state.statement.filters.counterpartyId : null,
       };
-      showStatement(state.manualStatement, "", { focus: false });
+      showStatement(state.manualStatement, "", { focus: false, submitted: true });
     };
     document.querySelectorAll("[data-screen-statement]").forEach(function (button) {
       button.onclick = function () {
@@ -437,7 +459,7 @@
           showStatement({}, "", { focus: false });
         } else if (action === "refresh-accounts") {
           refreshAccounts();
-        } else if (action === "statement-more" && state.statement?.nextCursor) {
+        } else if (action === "statement-more" && state.statement?.nextCursor && !state.statement.loading) {
           pauseFollowing("Выписка открыта вручную");
           showStatement(statementAction(state.statement), "", { append: true, focus: false });
         } else if (action === "statement-export") {
@@ -550,14 +572,22 @@
     state.focusTarget = null;
   }
 
-  function startNavigation() {
+  function startNavigation(loadingLabel) {
     state.kind = "loading";
     state.paymentId = null;
     state.paymentOpening = false;
     state.navigationRequest?.abort();
     state.navigationRequest = new AbortController();
+    state.navigationLoading = loadingLabel || "";
+    updateBar(state.activeLabel);
     clearFocus();
     return ++state.navigation;
+  }
+
+  function finishNavigation(navigation) {
+    if (navigation !== state.navigation || !state.navigationLoading) return;
+    state.navigationLoading = "";
+    updateBar(state.activeLabel);
   }
 
   async function focusTarget(selector, label) {
@@ -625,6 +655,16 @@
     state.navigationRequest?.abort();
     state.navigation++;
     state.paymentOpening = false;
+    state.navigationLoading = "";
+    var data = state.statement;
+    if (data?.loading) {
+      data.loading = false;
+      data.loadingMore = false;
+      data.error = "Загрузка прервана.";
+      if (state.kind === "statement" && window.vadarodBank.currentPage() === "statement") {
+        window.vadarodBank.refresh();
+      }
+    }
     clearFocus();
   }
 
@@ -738,7 +778,7 @@
     bar.setAttribute("role", "region");
     bar.setAttribute("aria-label", "Действия агента на экране");
     bar.innerHTML =
-      '<span class="screen-agent-orbit" aria-hidden="true"></span>' +
+      '<span class="screen-agent-orbit" aria-hidden="true"></span>' + spinner +
       '<div class="screen-agent-copy"><b>Агент на экране</b><span id="screen-agent-label" role="status" aria-live="polite">Готов помочь</span></div>' +
       '<button type="button" class="secondary" data-screen-agent="resume" hidden>Вернуться к действиям</button>' +
       '<button type="button" class="secondary" data-screen-agent="chat">Открыть чат</button>' +
@@ -752,7 +792,8 @@
       if (window.vadarodAgent && window.vadarodAgent.stopRun) {
         var runId = state.activeRunId;
         bar.querySelector('[data-screen-agent="stop"]').disabled = true;
-        bar.querySelector('[data-screen-agent="stop"]').textContent = "Останавливаю…";
+        bar.querySelector('[data-screen-agent="stop"]').innerHTML = spinner + " Останавливаю…";
+        bar.querySelector('[data-screen-agent="stop"]').setAttribute("aria-busy", "true");
         window.vadarodAgent.stopRun(runId).then(function (stopped) {
           if (!stopped && runId === state.activeRunId) state.activeLabel = "Остановка не удалась. Повторите.";
           updateBar(state.activeLabel);
@@ -767,14 +808,18 @@
     var bar = ensureBar();
     bar.hidden = !state.session && !state.activeRunId;
     var copy = bar.querySelector("#screen-agent-label");
-    if (copy) copy.textContent = label || "Готов помочь";
+    if (copy) copy.textContent = state.navigationLoading || label || "Готов помочь";
+    bar.classList.toggle("is-loading", !!state.navigationLoading);
     var resume = bar.querySelector('[data-screen-agent="resume"]');
     if (resume) resume.hidden = !state.followPaused || !state.lastUi;
     var stop = bar.querySelector('[data-screen-agent="stop"]');
     if (stop) {
       stop.hidden = !state.activeRunId || state.stopped;
       stop.disabled = !window.vadarodAgent || !window.vadarodAgent.canStopRun(state.activeRunId);
-      stop.textContent = state.stopped ? "Остановлено" : "Остановить";
+      if (!stop.disabled || stop.hidden) {
+        stop.removeAttribute("aria-busy");
+        stop.textContent = "Остановить";
+      }
     }
     bar.classList.toggle("stopped", state.stopped);
   }
@@ -784,6 +829,7 @@
     state.accounts = accounts || [];
     state.accountId = state.accounts[0]?.id || null;
     state.accountError = "";
+    state.accountsLoading = false;
     state.stopped = false;
     updateBar("Данные демосессии загружены");
     var current = window.vadarodBank.currentPage();
@@ -836,6 +882,7 @@
         session: state.session,
         accounts: state.accounts,
         accountError: state.accountError,
+        accountsLoading: state.accountsLoading,
         statement: state.statement,
       };
     },
