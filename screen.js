@@ -11,15 +11,15 @@
     statement: null,
     payment: null,
     lastUi: null,
-    lastRunId: null,
-    lastSeq: -1,
-    pending: null,
+    pending: [],
     processing: false,
     activeRunId: null,
     activeLabel: "",
     followPaused: false,
     stopped: false,
-    applying: false,
+    navigation: 0,
+    paymentId: null,
+    paymentOpening: false,
     decisions: {},
     cursor: null,
     focusTarget: null,
@@ -75,12 +75,13 @@
     return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  async function request(path) {
+  async function request(path, signal) {
     var response = await fetch(API + path, {
       method: "GET",
       headers: { Accept: "application/json", "X-Request-ID": uuid() },
       credentials: "same-origin",
       cache: "no-store",
+      signal: signal,
     });
     var body = await response.json().catch(function () { return {}; });
     if (!response.ok) {
@@ -112,7 +113,6 @@
   function pageShell(title, subtitle, body, activePage) {
     var app = document.getElementById("app");
     if (!app) return;
-    state.applying = true;
     app.innerHTML =
       '<div class="page-title agent-bank-title"><button class="back-arrow" type="button" data-screen-action="overview" aria-label="К обзору">‹</button>' +
       '<span>' + escapeHtml(title) + '</span>' + (subtitle ? '<small>' + escapeHtml(subtitle) + '</small>' : '') +
@@ -121,7 +121,6 @@
       button.classList.toggle("active", button.dataset.page === activePage);
     });
     bindScreenActions();
-    state.applying = false;
     updateBar(state.activeLabel);
   }
 
@@ -152,6 +151,7 @@
   function showOverview(options) {
     options = options || {};
     if (!state.session) return false;
+    startNavigation();
     state.kind = "overview";
     var total = state.accounts.reduce(function (sum, item) {
       return sum + Number(item.available_minor || 0);
@@ -199,8 +199,8 @@
       return false;
     }
     var filters = statementFilters(action);
-    loadingScreen("Выписка", "Открываю операции по счёту");
-    state.kind = "statement-loading";
+    var navigation = startNavigation();
+    if (!options.automatic) loadingScreen("Выписка", "Открываю операции по счёту");
     try {
       var params = new URLSearchParams({
         from: filters.from,
@@ -209,7 +209,8 @@
       });
       if (filters.direction) params.set("direction", filters.direction);
       if (filters.counterpartyId) params.set("counterparty_id", filters.counterpartyId);
-      var result = await request("/accounts/" + encodeURIComponent(accountId) + "/transactions?" + params);
+      var result = await request("/accounts/" + encodeURIComponent(accountId) + "/transactions?" + params, state.navigationRequest.signal);
+      if (navigation !== state.navigation) return false;
       state.accountId = accountId;
       state.statement = {
         accountId: accountId,
@@ -228,8 +229,9 @@
       }
       return focusTarget('[data-screen-target="statement-table"]', label || "Открываю выписку");
     } catch (error) {
+      if (navigation !== state.navigation) return false;
       errorScreen("Выписка", readableError(error), function () {
-        return showStatement(action, label, options);
+        return showStatement(action, label, Object.assign({}, options, { automatic: false }));
       });
       return false;
     }
@@ -255,7 +257,7 @@
       var debit = item.direction === "debit";
       return '<tr class="screen-transaction-row" data-screen-target="transaction:' + escapeHtml(item.id) + '" data-screen-transaction="' + escapeHtml(item.id) + '">' +
         '<td><b>' + day(item.booked_at) + '</b><small>' + moment(item.booked_at) + '</small></td>' +
-        '<td><b>' + escapeHtml(item.counterparty_name || "Операция") + '</b><small>' + escapeHtml(item.purpose || "") + '</small></td>' +
+        '<td><button class="screen-transaction-link" type="button">' + escapeHtml(item.counterparty_name || "Операция") + '</button><small>' + escapeHtml(item.purpose || "") + '</small></td>' +
         '<td class="' + (debit ? "screen-debit" : "screen-credit") + '"><b>' + (debit ? "−" : "+") + money(item.amount_minor) + '</b>' +
         '<small>' + (debit ? "Списание" : "Поступление") + '</small></td>' +
         '<td><span class="screen-status success">Исполнено</span></td></tr>';
@@ -275,12 +277,14 @@
     pageShell("Выписка", "", body, "statement");
   }
 
-  async function showTransaction(action, label) {
+  async function showTransaction(action, label, automatic) {
     var transactionId = action.transaction_id || action.id;
     if (!transactionId) return false;
-    loadingScreen("Операция", "Проверяю найденную операцию");
+    var navigation = startNavigation();
+    if (!automatic) loadingScreen("Операция", "Проверяю найденную операцию");
     try {
-      var transaction = await request("/transactions/" + encodeURIComponent(transactionId));
+      var transaction = await request("/transactions/" + encodeURIComponent(transactionId), state.navigationRequest.signal);
+      if (navigation !== state.navigation) return false;
       var booked = String(transaction.booked_at || today()).slice(0, 10);
       var statementAction = {
         account_id: action.account_id || transaction.account_id,
@@ -292,8 +296,10 @@
       return showStatement(statementAction, label || "Нашёл операцию", {
         transactionId: transaction.id,
         pinned: transaction,
+        automatic: automatic,
       });
     } catch (error) {
+      if (navigation !== state.navigation) return false;
       errorScreen("Операция", readableError(error), function () { return showTransaction(action, label); });
       return false;
     }
@@ -312,17 +318,27 @@
     declined: ["Отклонён банком", "error"],
   };
 
-  async function showPayment(paymentId, label, suppliedPayment) {
-    if (!paymentId) return false;
-    loadingScreen("Предпросмотр платежа", "Проверяю реквизиты");
+  async function showPayment(paymentId, label, automatic, suppliedPayment) {
+    if (!paymentId || !state.session) return false;
+    var navigation = startNavigation();
+    state.paymentId = paymentId;
+    state.payment = null;
+    state.paymentOpening = true;
+    if (!automatic) loadingScreen("Предпросмотр платежа", "Проверяю реквизиты");
     try {
-      state.payment = suppliedPayment || await request("/payments/" + encodeURIComponent(paymentId));
+      var payment = suppliedPayment || await request("/payments/" + encodeURIComponent(paymentId), state.navigationRequest.signal);
+      if (navigation !== state.navigation) return false;
+      window.vadarodAgent.cachePayment(payment);
+      state.paymentOpening = false;
+      updatePayment(window.vadarodAgent.getPayment(paymentId));
       state.kind = "payment";
       renderPayment();
       return focusTarget('[data-screen-target="payment-summary"]', label || "Подготовил платёж");
     } catch (error) {
+      if (navigation !== state.navigation) return false;
+      state.paymentOpening = false;
       errorScreen("Предпросмотр платежа", readableError(error), function () {
-        return showPayment(paymentId, label, suppliedPayment);
+        return showPayment(paymentId, label);
       });
       return false;
     }
@@ -333,6 +349,7 @@
     if (!payment) return;
     var status = paymentStatuses[payment.status] || [payment.bank_status_label || payment.status, ""];
     var deciding = state.decisions[payment.id] || "";
+    var decisionState = window.vadarodAgent.paymentDecisionState(payment.id);
     var valid = payment.status === "pending_confirmation" &&
       new Date(payment.expires_at).getTime() > Date.now();
     var source = payment.source
@@ -342,12 +359,14 @@
     var actions = "";
     if (payment.status === "pending_confirmation") {
       actions = '<div class="screen-payment-actions">' +
-        '<button class="primary" type="button" data-payment-decision="confirm" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (valid && !deciding ? "" : "disabled") + '>' +
+        '<button class="primary" type="button" data-payment-decision="confirm" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (valid && !deciding && !decisionState.uncertain ? "" : "disabled") + '>' +
         (deciding === "confirm" ? '<span class="screen-loader small"></span> Отправляем…' : "Подтвердить и отправить " + money(payment.amount_minor)) + '</button>' +
         '<button class="secondary" type="button" data-payment-action="edit" data-payment-id="' + escapeHtml(payment.id) + '" ' + (deciding ? "disabled" : "") + '>Изменить</button>' +
         '<button class="secondary danger" type="button" data-payment-decision="cancel" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (deciding ? "disabled" : "") + '>' +
         (deciding === "cancel" ? '<span class="screen-loader small"></span> Отменяем…' : "Отменить") + '</button></div>' +
-        '<p class="screen-payment-consent">Подтверждение относится только к показанной версии ' + payment.version + '. Агент не может нажать эту кнопку.</p>';
+        '<p class="screen-payment-consent">Подтверждение относится только к показанной версии ' + payment.version + '. Агент не может нажать эту кнопку.</p>' +
+        (decisionState.uncertain ? '<p role="status">Ответ на отправку потерян. Проверьте текущий статус платежа.</p>' +
+          '<button class="secondary" type="button" data-payment-action="refresh" data-payment-id="' + escapeHtml(payment.id) + '">Обновить статус</button>' : "");
     } else if (["submitting", "reconciling", "accepted", "awaiting_second_signature"].includes(payment.status)) {
       actions = '<div class="screen-payment-actions"><button class="secondary" type="button" data-payment-action="refresh" data-payment-id="' + escapeHtml(payment.id) + '">Обновить статус</button></div>';
     } else if (payment.status === "executed" && payment.receipt) {
@@ -373,7 +392,8 @@
       paymentRow("Счёт списания", payment.account_name + " · " + payment.account_number) +
       paymentRow("Доступно до решения", money(payment.available_minor)) +
       paymentRow("Назначение", payment.purpose) + paymentRow("Срок решения", moment(payment.expires_at)) +
-      '</div>' + source + forecast + receipt + actions + '</section>';
+      '</div>' + source + forecast + receipt + actions +
+      (decisionState.error || payment.reason ? '<p role="status">' + escapeHtml(decisionState.error || payment.reason) + '</p>' : '') + '</section>';
     pageShell("Предпросмотр платежа", "", body, "home");
   }
 
@@ -394,11 +414,13 @@
   function bindScreenActions() {
     document.querySelectorAll("[data-screen-statement]").forEach(function (button) {
       button.onclick = function () {
+        pauseFollowing("Выписка открыта вручную");
         showStatement({ account_id: button.dataset.screenStatement }, "Открываю выписку");
       };
     });
     document.querySelectorAll("[data-screen-transaction]").forEach(function (row) {
       row.onclick = function () {
+        pauseFollowing("Операция открыта вручную");
         showTransaction({ transaction_id: row.dataset.screenTransaction }, "Открываю операцию");
       };
     });
@@ -415,10 +437,6 @@
         } else if (action === "statement-reset") {
           pauseFollowing("Фильтры изменены вручную");
           showStatement({ account_id: state.accountId || (state.accounts[0] && state.accounts[0].id) }, "Выписка обновлена");
-        } else if (action === "resume") {
-          resumeFollowing();
-        } else if (action === "stop") {
-          if (window.vadarodAgent && window.vadarodAgent.stopRun) window.vadarodAgent.stopRun(state.activeRunId);
         }
       };
     });
@@ -435,6 +453,7 @@
         } else if (action === "explain") {
           window.vadarodAgent && window.vadarodAgent.explainPayment(button.dataset.paymentId);
         } else if (action === "transaction") {
+          pauseFollowing("Операция открыта вручную");
           showTransaction({ transaction_id: button.dataset.id, account_id: button.dataset.account }, "Открываю исполненную операцию");
         }
       };
@@ -450,32 +469,34 @@
     renderPayment();
     try {
       await window.vadarodAgent.decidePayment(paymentId, decision, version);
-      await refreshPayment(paymentId, true);
     } finally {
       delete state.decisions[paymentId];
-      if (state.kind === "payment") renderPayment();
+      if (state.kind === "payment" && state.paymentId === paymentId) renderPayment();
     }
   }
 
-  async function refreshPayment(paymentId, quiet) {
+  async function refreshPayment(paymentId) {
+    var navigation = state.navigation;
     try {
-      var payment = await request("/payments/" + encodeURIComponent(paymentId));
-      state.payment = payment;
-      if (state.kind === "payment") {
-        renderPayment();
-        if (!quiet) await focusTarget('[data-screen-target="payment-status"]', "Статус обновлён");
+      var payment = await window.vadarodAgent.refreshPayment(paymentId);
+      if (navigation === state.navigation && state.kind === "payment" && state.paymentId === paymentId) {
+        if (!payment) renderPayment();
+        if (payment) await focusTarget('[data-screen-target="payment-status"]', "Статус обновлён");
       }
       return payment;
     } catch (error) {
-      if (!quiet) errorScreen("Предпросмотр платежа", readableError(error), function () { return refreshPayment(paymentId); });
+      if (navigation === state.navigation) {
+        errorScreen("Предпросмотр платежа", readableError(error), function () { return showPayment(paymentId); });
+      }
       return null;
     }
   }
 
   function updatePayment(payment) {
-    if (!payment) return;
-    if (state.payment && state.payment.id === payment.id) state.payment = payment;
-    if (state.kind === "payment" && state.payment && state.payment.id === payment.id) renderPayment();
+    if (!payment || state.paymentId !== payment.id) return;
+    if (state.payment && state.payment.revision > payment.revision) return;
+    state.payment = payment;
+    if (state.kind === "payment" && !state.paymentOpening) renderPayment();
   }
 
   function readableError(error) {
@@ -510,7 +531,18 @@
     state.focusTarget = null;
   }
 
+  function startNavigation() {
+    state.kind = "loading";
+    state.paymentId = null;
+    state.paymentOpening = false;
+    state.navigationRequest?.abort();
+    state.navigationRequest = new AbortController();
+    clearFocus();
+    return ++state.navigation;
+  }
+
   async function focusTarget(selector, label) {
+    var navigation = state.navigation;
     var target = document.querySelector(selector);
     if (!target) return false;
     clearFocus();
@@ -519,6 +551,7 @@
       behavior: reducedMotion() ? "auto" : "smooth",
     });
     await delay(reducedMotion() ? 0 : 180);
+    if (navigation !== state.navigation) return false;
     target = document.querySelector(selector);
     if (!target) return false;
     var cursor = ensureCursor();
@@ -528,12 +561,16 @@
     cursor.style.transform = "translate3d(" + startX + "px," + startY + "px,0)";
     cursor.classList.add("visible");
     await new Promise(function (resolve) { requestAnimationFrame(resolve); });
+    if (navigation !== state.navigation) return false;
     var x = Math.max(14, Math.min(window.innerWidth - 92, rect.left + Math.min(72, rect.width / 3)));
     var y = Math.max(14, Math.min(window.innerHeight - 58, rect.top + Math.min(34, rect.height / 2)));
     cursor.style.transform = "translate3d(" + x + "px," + y + "px,0)";
     state.cursorX = x;
     state.cursorY = y;
     await delay(reducedMotion() ? 0 : 340);
+    if (navigation !== state.navigation) return false;
+    target = document.querySelector(selector);
+    if (!target) return false;
     target.classList.add("agent-focus-target", "agent-focus-pulse");
     target.dataset.agentLabel = label || "Действие агента";
     state.focusTarget = target;
@@ -550,80 +587,85 @@
   }
 
   function pauseFollowing(message) {
-    state.followPaused = true;
-    updateBar(message || "Вы изменили экран вручную");
+    suspendNavigation();
+    if (state.activeRunId || state.lastUi) {
+      state.followPaused = true;
+      state.activeLabel = message || "Вы изменили экран вручную";
+      updateBar(state.activeLabel);
+    }
   }
 
   function resumeFollowing() {
     state.followPaused = false;
-    updateBar("Возвращаюсь к последнему действию");
+    updateBar(state.activeLabel);
     if (state.lastUi) applyUi(state.lastUi.ui, state.lastUi.meta, true);
   }
 
-  function stopFollowing(runId) {
-    if (runId && state.activeRunId && runId !== state.activeRunId) return;
-    state.stopped = true;
+  function suspendNavigation() {
+    state.pending.length = 0;
+    state.navigationRequest?.abort();
+    state.navigation++;
+    state.paymentOpening = false;
     clearFocus();
-    updateBar("Агент остановлен. Данные на экране сохранены.");
+  }
+
+  function stopFollowing(runId) {
+    if (runId !== state.activeRunId) return;
+    state.activeRunId = null;
+    state.stopped = true;
+    state.followPaused = false;
+    suspendNavigation();
+    state.activeLabel = "Агент остановлен";
+    updateBar(state.activeLabel);
   }
 
   function followPreferenceChanged(enabled) {
-    if (!enabled) {
-      state.followPaused = false;
-      clearFocus();
-      updateBar("Показ действий выключен");
-    } else {
-      state.stopped = false;
-      if (state.lastUi) applyUi(state.lastUi.ui, state.lastUi.meta, true);
-    }
+    state.followPaused = false;
+    if (!enabled) suspendNavigation();
+    updateBar(enabled ? state.activeLabel : "Показ действий выключен");
   }
 
   function applyUi(ui, meta, force) {
-    if (!ui || !ui.action) return;
+    if (!state.session || !ui || !["open_statement", "highlight_transaction", "show_payment"].includes(ui.action)) return;
     meta = meta || {};
-    if (typeof meta.seq === "number" && meta.seq < state.lastSeq) return;
-    state.lastSeq = Math.max(state.lastSeq, typeof meta.seq === "number" ? meta.seq : state.lastSeq);
-    state.lastRunId = meta.runId || state.activeRunId || state.lastRunId;
-    state.activeRunId = state.lastRunId;
-    state.lastUi = { ui: ui, meta: meta };
-    state.activeLabel = meta.label || actionLabel(ui.action);
-    state.stopped = false;
-    updateBar(state.activeLabel);
+    if (!force) {
+      if (state.stopped) return;
+      var previous = state.lastUi;
+      state.lastUi = { ui: ui, meta: meta };
+      updateBar(state.activeLabel);
+      if (previous && previous.meta.runId === meta.runId &&
+          JSON.stringify(previous.ui) === JSON.stringify(ui)) return;
+    }
     if (!force && !followEnabled()) return;
-    state.pending = { ui: ui, meta: meta };
+    if (force) suspendNavigation();
+    state.pending.push({ ui: ui, meta: meta, force: !!force });
     pumpUi();
   }
 
   async function pumpUi() {
     if (state.processing) return;
     state.processing = true;
-    while (state.pending) {
-      var item = state.pending;
-      state.pending = null;
-      if (!followEnabled() && !item.meta.force) continue;
-      try {
-        await handleUi(item.ui, item.meta);
-      } catch (error) {
-        errorScreen("Банковский экран", readableError(error), function () {
-          return handleUi(item.ui, item.meta);
-        });
+    try {
+      while (state.pending.length) {
+        var item = state.pending.shift();
+        if (!item.force && !followEnabled()) continue;
+        await handleUi(item.ui, item.meta, !item.force);
       }
+    } finally {
+      state.processing = false;
     }
-    state.processing = false;
   }
 
-  async function handleUi(ui, meta) {
+  async function handleUi(ui, meta, automatic) {
     var label = meta.label || actionLabel(ui.action);
-    state.activeLabel = label;
-    state.kind = "processing";
     if (ui.action === "open_statement") {
-      return showStatement(ui, label);
+      return showStatement(ui, label, { automatic: automatic });
     }
     if (ui.action === "highlight_transaction") {
-      return showTransaction(ui, label);
+      return showTransaction(ui, label, automatic);
     }
     if (ui.action === "show_payment") {
-      return showPayment(ui.payment_id, label);
+      return showPayment(ui.payment_id, label, automatic, window.vadarodAgent.getPayment(ui.payment_id));
     }
     return false;
   }
@@ -637,15 +679,24 @@
   }
 
   function notifyRun(run) {
-    if (!run) return;
+    if (!run) {
+      state.activeRunId = null;
+      state.activeLabel = "";
+      updateBar();
+      return;
+    }
     var active = ["queued", "running", "waiting_input", "waiting_confirmation"].includes(run.status);
-    state.activeRunId = active ? run.id : state.activeRunId;
     if (active) {
+      if (state.activeRunId !== run.id) {
+        state.stopped = false;
+        state.pending.length = 0;
+      }
+      state.activeRunId = run.id;
       var current = (run.steps || []).filter(function (step) { return step.status === "running"; }).slice(-1)[0];
       state.activeLabel = current ? (current.action_label || current.label) :
         run.status === "waiting_input" ? "Нужен ответ пользователя" :
         run.status === "waiting_confirmation" ? "Платёж ждёт вашего решения" :
-        state.activeLabel || "Агент работает";
+        "Агент работает";
       updateBar(state.activeLabel);
     } else if (run.status === "cancelled") {
       stopFollowing(run.id);
@@ -676,9 +727,11 @@
     bar.querySelector('[data-screen-agent="resume"]').onclick = resumeFollowing;
     bar.querySelector('[data-screen-agent="stop"]').onclick = function () {
       if (window.vadarodAgent && window.vadarodAgent.stopRun) {
+        var runId = state.activeRunId;
         bar.querySelector('[data-screen-agent="stop"]').disabled = true;
         bar.querySelector('[data-screen-agent="stop"]').textContent = "Останавливаю…";
-        Promise.resolve(window.vadarodAgent.stopRun(state.activeRunId)).finally(function () {
+        window.vadarodAgent.stopRun(runId).then(function (stopped) {
+          if (!stopped && runId === state.activeRunId) state.activeLabel = "Остановка не удалась. Повторите.";
           updateBar(state.activeLabel);
         });
       }
@@ -693,11 +746,11 @@
     var copy = bar.querySelector("#screen-agent-label");
     if (copy) copy.textContent = label || "Готов помочь";
     var resume = bar.querySelector('[data-screen-agent="resume"]');
-    if (resume) resume.hidden = !state.followPaused;
+    if (resume) resume.hidden = !state.followPaused || !state.lastUi;
     var stop = bar.querySelector('[data-screen-agent="stop"]');
     if (stop) {
       stop.hidden = !state.activeRunId || state.stopped;
-      stop.disabled = state.stopped || !window.vadarodAgent || !window.vadarodAgent.canStopRun();
+      stop.disabled = !window.vadarodAgent || !window.vadarodAgent.canStopRun(state.activeRunId);
       stop.textContent = state.stopped ? "Остановлено" : "Остановить";
     }
     bar.classList.toggle("stopped", state.stopped);
@@ -714,24 +767,23 @@
   }
 
   function reset() {
+    switchChat();
+    startNavigation();
     state.session = null;
     state.accounts = [];
+    state.accountId = null;
     state.statement = null;
     state.payment = null;
-    state.lastUi = null;
-    state.activeRunId = null;
-    state.activeLabel = "";
-    state.followPaused = false;
-    state.stopped = false;
-    clearFocus();
     if (state.bar) state.bar.hidden = true;
   }
 
-  document.addEventListener("click", function (event) {
-    if (state.applying || !state.activeRunId) return;
-    var navigation = event.target.closest("#drawer [data-page], #app [data-page], #app [data-action='Назад']");
-    if (navigation) pauseFollowing("Открыт другой раздел");
-  }, true);
+  function switchChat() {
+    suspendNavigation();
+    state.lastUi = null;
+    state.followPaused = false;
+    state.stopped = false;
+    notifyRun(null);
+  }
 
   window.vadarodScreen = {
     applyUi: applyUi,
@@ -740,6 +792,7 @@
     syncSession: syncSession,
     followPreferenceChanged: followPreferenceChanged,
     stopFollowing: stopFollowing,
+    switchChat: switchChat,
     reset: reset,
     showOverview: showOverview,
     showStatement: function (accountId) {
@@ -747,13 +800,21 @@
     },
     showTransaction: showTransaction,
     showPayment: showPayment,
+    leaveScreen: function () {
+      pauseFollowing("Открыт другой раздел");
+      state.kind = "local";
+      state.paymentId = null;
+    },
     showLast: function () {
       if (!state.lastUi) return false;
       return applyUi(state.lastUi.ui, state.lastUi.meta, true);
     },
-    openSource: function (kind, id) {
-      if (kind === "overview" || kind === "account") return showStatement({ account_id: id }, "Открываю выписку");
-      if (kind === "statement") return showStatement({ account_id: id }, "Открываю выписку");
+    openSource: function (kind, id, filters) {
+      pauseFollowing("Источник открыт вручную");
+      if (kind === "overview") return showOverview();
+      if (kind === "account" || kind === "statement") {
+        return showStatement(Object.assign({ account_id: id }, filters), "Открываю выписку");
+      }
       if (kind === "transaction") return showTransaction({ transaction_id: id }, "Открываю операцию");
       if (kind === "payment") return showPayment(id, "Открываю предпросмотр");
       return false;

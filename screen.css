@@ -60,6 +60,23 @@ body.agent-open #screen-agent-bar {
   white-space: nowrap;
 }
 
+.screen-transaction-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.screen-transaction-link:hover,
+.screen-transaction-link:focus-visible {
+  text-decoration: underline;
+}
+
 #screen-agent-bar button {
   min-height: 34px;
   padding: 7px 10px;
@@ -650,6 +667,10 @@ body.agent-open #screen-agent-bar {
 @media (max-width: 900px) {
   body.agent-open {
     padding-right: 0;
+  }
+
+  body.agent-open #screen-agent-bar {
+    display: none;
   }
 
   #screen-agent-bar {

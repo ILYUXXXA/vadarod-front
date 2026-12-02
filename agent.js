@@ -320,8 +320,14 @@
     state.composerReplaceRunId = null;
     state.activity = "";
     state.screenUi.clear();
+    window.vadarodScreen?.switchChat();
     state.historyOpen = false;
-    if (state.mode === "mock") { saveLocal(); render(true); return; }
+    if (state.mode === "mock") {
+      window.vadarodScreen?.notifyRun(currentActiveRun());
+      saveLocal();
+      render(true);
+      return;
+    }
     state.messages = [];
     state.runs = [];
     state.loadingChat = !!id;
@@ -406,6 +412,7 @@
       else delete state.pendingMessages[m.client_command_id];
     });
     state.runs = snap.runs || [];
+    window.vadarodScreen?.notifyRun(currentActiveRun());
     state.lastSeq = snap.last_seq || 0;
     var index = state.chats.findIndex(function (chat) { return chat.id === id; });
     if (index >= 0 && snap.chat) state.chats[index] = snap.chat;
@@ -492,15 +499,15 @@
       var index = run.steps.findIndex(function (step) { return step.id === d.step.id; });
       if (index < 0) run.steps.push(d.step);
       else run.steps[index] = d.step;
+      if (currentActiveRun()?.id === run.id) window.vadarodScreen?.notifyRun(run);
     }
     if (run && packet.type === "question.opened") {
       run.status = "waiting_input";
       run.question = d.question;
     }
-    if (d.ui && window.vadarodScreen) {
+    if (d.ui && window.vadarodScreen && packet.chat_id === state.activeChatId && run?.status !== "cancelled") {
       var uiContext = {
         runId: packet.run_id,
-        seq: packet.seq,
         label: d.step && (d.step.action_label || d.step.label) || d.payment && "Проверяю платёж" || "Действие агента",
       };
       state.screenUi.set(packet.run_id, { ui: d.ui, meta: uiContext });
@@ -1022,7 +1029,13 @@
     }
     if (state.mode === "http" && window.vadarodScreen && ["overview", "account", "statement", "transaction", "payment"].includes(kind)) {
       if (window.innerWidth <= 900) closeChat();
-      return window.vadarodScreen.openSource(kind, id);
+      var filters = statementFilters && {
+        from: state.from,
+        to: state.to,
+        direction: state.direction,
+        counterparty_id: statementFilters.counterpartyId,
+      };
+      return window.vadarodScreen.openSource(kind, id, filters);
     }
     if (!Object.hasOwn(sourceTitles, kind)) return;
     var previous = state.view;
@@ -1637,7 +1650,7 @@
     if (window.innerWidth <= 900) closeChat();
   }
   async function stopRun(runId) {
-    var run = runById(runId) || currentActiveRun();
+    var run = runId ? runById(runId) : currentActiveRun();
     if (!run || state.stoppingRuns[run.id]) return false;
     if (!["queued", "running", "waiting_input", "waiting_confirmation"].includes(run.status)) return false;
     if (state.mode !== "http") {
@@ -1665,7 +1678,15 @@
       });
       upsertRun(stopped);
       delete state.stopKeys[run.id];
-      state.activity = stopped.payment_id ? "Агент остановлен. Черновик сохранён для решения." : "Агент остановлен.";
+      if (stopped.status !== "cancelled") {
+        state.activity = "Агент уже завершил действие.";
+        toast(state.activity);
+        return false;
+      }
+      var payment = state.payments[stopped.payment_id];
+      state.activity = !payment ? "Агент остановлен." :
+        payment.status === "pending_confirmation" ? "Агент остановлен. Черновик сохранён для решения." :
+        "Агент остановлен. Статус платежа доступен отдельно.";
       if (window.vadarodScreen) window.vadarodScreen.stopFollowing(run.id);
       toast(state.activity);
       return true;
@@ -1764,7 +1785,12 @@
   }
   async function refreshPayment(id) {
     if (state.mode === "http") {
-      try { var p = await request("/payments/" + encodeURIComponent(id)); upsertPayment(p); renderChat(); }
+      try {
+        var p = await request("/payments/" + encodeURIComponent(id));
+        upsertPayment(p);
+        renderChat();
+        return state.payments[id];
+      }
       catch (e) {
         if (e.status === 401) showError(e);
         else { state.paymentErrors[id] = "Статус не обновился. Проверьте подключение и попробуйте снова."; renderChat(); }
@@ -2145,9 +2171,18 @@
   }
   window.vadarodAgent = {
     decidePayment: decidePayment,
+    refreshPayment: refreshPayment,
+    cachePayment: upsertPayment,
+    getPayment: function (id) { return state.payments[id]; },
+    paymentDecisionState: function (id) {
+      return { uncertain: isUnknownPayment(id), error: state.paymentErrors[id] };
+    },
     stopRun: stopRun,
     followAgentEnabled: agentFollowEnabled,
-    canStopRun: function () { return !!currentActiveRun(); },
+    canStopRun: function (id) {
+      var run = currentActiveRun();
+      return !!run && run.id === id && !state.stoppingRuns[id];
+    },
     getActiveRun: currentActiveRun,
     editPayment: function (paymentId) {
       window.openAgentChat();
