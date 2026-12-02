@@ -568,7 +568,11 @@
       node.classList.remove("agent-focus-target", "agent-focus-pulse");
       node.removeAttribute("data-agent-label");
     });
-    if (state.cursor) state.cursor.classList.remove("visible");
+    if (state.cursor) {
+      state.cursor.parentElement?.classList.remove("agent-cursor-anchor");
+      state.cursor.remove();
+      state.cursor = null;
+    }
     state.focusTarget = null;
   }
 
@@ -594,6 +598,7 @@
     var navigation = state.navigation;
     var target = document.querySelector(selector);
     if (!target) return false;
+    var previous = state.cursor?.getBoundingClientRect();
     clearFocus();
     target.scrollIntoView({
       block: "center",
@@ -604,24 +609,30 @@
     target = document.querySelector(selector);
     if (!target) return false;
     var cursor = ensureCursor();
-    var rect = target.getBoundingClientRect();
-    var startX = state.cursorX || Math.max(28, window.innerWidth - 520);
-    var startY = state.cursorY || 96;
+    var startX = (previous?.left ?? Math.max(28, window.innerWidth - 520)) + window.scrollX;
+    var startY = (previous?.top ?? 96) + window.scrollY;
     cursor.style.transform = "translate3d(" + startX + "px," + startY + "px,0)";
     cursor.classList.add("visible");
     await new Promise(function (resolve) { requestAnimationFrame(resolve); });
-    if (navigation !== state.navigation) return false;
-    var x = Math.max(14, Math.min(window.innerWidth - 92, rect.left + Math.min(72, rect.width / 3)));
-    var y = Math.max(14, Math.min(window.innerHeight - 58, rect.top + Math.min(34, rect.height / 2)));
+    if (navigation !== state.navigation || state.cursor !== cursor) return false;
+    var anchor = target.cells?.[0] || target;
+    var rect = anchor.getBoundingClientRect();
+    var offsetX = Math.min(72, rect.width / 3);
+    var offsetY = Math.min(34, rect.height / 2);
+    var x = rect.left + offsetX + window.scrollX;
+    var y = rect.top + offsetY + window.scrollY;
     cursor.style.transform = "translate3d(" + x + "px," + y + "px,0)";
-    state.cursorX = x;
-    state.cursorY = y;
     await delay(reducedMotion() ? 0 : 340);
-    if (navigation !== state.navigation) return false;
+    if (navigation !== state.navigation || state.cursor !== cursor) return false;
     target = document.querySelector(selector);
     if (!target) return false;
     target.classList.add("agent-focus-target", "agent-focus-pulse");
     target.dataset.agentLabel = label || "Действие агента";
+    anchor = target.cells?.[0] || target;
+    anchor.classList.add("agent-cursor-anchor");
+    cursor.classList.add("parked");
+    cursor.style.transform = "translate3d(" + offsetX + "px," + offsetY + "px,0)";
+    anchor.appendChild(cursor);
     state.focusTarget = target;
     setTimeout(function () { target.classList.remove("agent-focus-pulse"); }, 720);
     return true;

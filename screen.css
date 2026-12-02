@@ -636,7 +636,7 @@ body.agent-open #screen-agent-bar {
 }
 
 .agent-screen-cursor {
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
   z-index: 65;
@@ -651,6 +651,14 @@ body.agent-open #screen-agent-bar {
 
 .agent-screen-cursor.visible {
   opacity: 1;
+}
+
+.agent-cursor-anchor {
+  position: relative;
+}
+
+.agent-screen-cursor.parked {
+  transition: none;
 }
 
 .agent-screen-cursor svg {
