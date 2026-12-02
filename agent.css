@@ -521,3 +521,14 @@
   #agent-root .agent-record-dot,
   #agent-root .agent-skeleton i { animation: none; }
 }
+
+#agent-root .attachment-transcript {
+  max-height: 22rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  padding: 10px 12px;
+  background: var(--canvas);
+  border-radius: 8px;
+}

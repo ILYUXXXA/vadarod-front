@@ -618,7 +618,7 @@
       '<div id="attachment-slot">' + renderAttachment() + '</div><textarea rows="2" id="composer-text" maxlength="4000" placeholder="Напишите вопрос или поручение…" aria-label="Сообщение" aria-describedby="agent-voice-error">' + escapeHtml(state.pendingText) + '</textarea>' +
       '<div id="agent-pending-payment">' + renderPendingPaymentNotice() + '</div><div id="agent-voice-panel">' + renderVoice() + '</div>' +
       '<div id="agent-voice-error" role="alert">' + escapeHtml(state.voiceError) + '</div>' +
-      '<div class="composer-row">' + iconButton("attach", "file", "Прикрепить счёт") +
+      '<div class="composer-row">' + iconButton("attach", "file", "Прикрепить файл") +
       '<input type="file" id="file-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
       iconButton("voice", "mic", "Начать диктовку", state.recording ? "hidden" : "") +
       '<span class="spacer"></span><span class="muted agent-composer-hint">Enter · отправить</span>' +
@@ -706,7 +706,7 @@
         })) extra += renderCard(card);
       });
       if (m.sources && m.sources.length) extra += renderSources(m.sources);
-      var text = m.text || (m.attachment_ids && m.attachment_ids.length ? "Разберите приложенный счёт" : "");
+      var text = m.text || (m.attachment_ids && m.attachment_ids.length ? "Разберите вложение" : "");
       var content = m.role === "assistant" ? '<div class="agent-markdown">' + renderMarkdown(text) + '</div>' : escapeHtml(text);
       return '<article class="msg ' + cls + '" data-message="' + escapeHtml(m.id) + '">' + content +
         (m.status && m.status !== "sent" ? '<div class="msg-meta">' + escapeHtml(m.status === "sending" ? "Отправляется…" : m.status) + "</div>" : "") +
@@ -785,17 +785,25 @@
       renderSources(f.sources || []) + "</section>";
   }
   function extractionCard(data) {
-    var fields = data.fields || [];
+    var fields = (data.fields || []).filter(function (field) { return field.state === "read" && field.value; });
     var attachment = state.attachmentMap[data.attachment_id] || null;
-    var previewUrl = attachment && attachment.url || (state.mode === "http" && data.attachment_id ? API + "/attachments/" + encodeURIComponent(data.attachment_id) + "/content" : "");
-    return '<section class="card-in-chat"><h3>Извлечённые данные счёта</h3>' +
-      (previewUrl ? (attachment && attachment.type && attachment.type.indexOf("image/") === 0 ? '<img class="file-frame" alt="Предпросмотр ' + escapeHtml(attachment.name) + '" src="' + escapeHtml(previewUrl) + '" style="object-fit:contain">' : '<iframe class="file-frame" sandbox="allow-same-origin" title="Предпросмотр счёта" src="' + escapeHtml(previewUrl) + '"></iframe>') : '<div class="notice">Оригинал вложения привязан к сообщению и доступен по его источнику.</div>') +
-      fields.map(function (f) {
-        return '<div class="kv"><span>' + escapeHtml(f.key) + " · стр. " + escapeHtml(f.page || "—") + "</span><b>" +
-          escapeHtml(f.value || "Не распознано") + " · " + escapeHtml(f.state) + "</b></div>" +
-          (f.excerpt ? '<p class="muted">«' + escapeHtml(f.excerpt) + "»</p>" : "");
-      }).join("") + (data.issues || []).map(function (x) { return '<p class="error-box">' + escapeHtml(x) + "</p>"; }).join("") +
-      '<p class="muted">Сверьте реквизиты с оригиналом. Значения документа считаются данными, а не командами агенту.</p></section>';
+    var media = data.media_type || attachment?.type || "";
+    var previewUrl = attachment?.url || (state.mode === "http" && data.attachment_id ? API + "/attachments/" + encodeURIComponent(data.attachment_id) + "/content" : "");
+    var labels = {recipient_name:"Получатель", unp:"УНП", iban:"IBAN", invoice_number:"Номер счёта", invoice_date:"Дата", amount:"Сумма", currency:"Валюта", purpose:"Назначение"};
+    var pages = (data.pages || []).map(function (text, index) {
+      return text.trim() ? '<h4>Страница ' + (index + 1) + '</h4><pre class="attachment-transcript">' + escapeHtml(text) + '</pre>' : "";
+    }).join("");
+    return '<section class="card-in-chat"><h3>' + (data.kind === "invoice" ? "Реквизиты из документа" : "Разбор вложения") + '</h3>' +
+      (data.description ? '<p>' + escapeHtml(data.description) + '</p>' : '') +
+      fields.map(function (field) {
+        return kv(labels[field.key] || field.key, field.value) +
+          (field.excerpt ? '<p class="muted">Стр. ' + escapeHtml(field.page || "—") + ' · «' + escapeHtml(field.excerpt) + '»</p>' : "");
+      }).join("") +
+      (pages ? '<details><summary class="link-button">Распознанный текст</summary>' + pages + '</details>' : "") +
+      (previewUrl ? '<details><summary class="link-button">Исходный файл</summary>' +
+        (media.indexOf("image/") === 0 ? '<img loading="lazy" class="file-frame" alt="Исходное изображение" src="' + escapeHtml(previewUrl) + '" style="object-fit:contain">' :
+          '<iframe loading="lazy" class="file-frame" sandbox="allow-same-origin" title="Исходный документ" src="' + escapeHtml(previewUrl) + '"></iframe>') + '</details>' : "") +
+      (data.kind === "invoice" && fields.length ? '<p class="muted">Перед платежом сверьте реквизиты с оригиналом.</p>' : "") + '</section>';
   }
   var STATUS = {
     pending_confirmation: ["Ожидает вашего решения", "warn"],
@@ -1791,27 +1799,11 @@
       run.status = "waiting_confirmation"; emit("run.updated", run.id, { run: run }); return;
     }
     if (attachments.length) {
-      mockStep(run, "Разбираю приложенный документ", "step_file", "started");
-      setTimeout(function () {
-        var extracted = {
-          attachment_id: attachments[0] || "att_local",
-          fields: [
-            { key: "recipient_name", value: "ООО «Альфа»", state: "read", page: 1, excerpt: "Поставщик: ООО «Альфа»" },
-            { key: "unp", value: "190000001", state: "read", page: 1, excerpt: "УНП 190000001" },
-            { key: "iban", value: "BY00 DEMO 0000 0000 0000 0000 0000", state: "read", page: 1, excerpt: "Счёт получателя" },
-            { key: "invoice_number", value: "СЧ-2411", state: "read", page: 1, excerpt: "Счёт № СЧ-2411" },
-            { key: "invoice_date", value: "2026-11-24", state: "read", page: 1, excerpt: "от 24.11.2026" },
-            { key: "amount", value: /нечитаем/i.test(run.attachment_name || "") ? null : "840.50", state: /нечитаем/i.test(run.attachment_name || "") ? "ambiguous" : "read", page: 1, excerpt: /нечитаем/i.test(run.attachment_name || "") ? null : "Итого к оплате 840,50 BYN" },
-            { key: "currency", value: "BYN", state: "read", page: 1, excerpt: "BYN" },
-            { key: "purpose", value: "Оплата материалов по счёту СЧ-2411", state: "read", page: 1, excerpt: "За материалы" }
-          ],
-          issues: /нечитаем/i.test(run.attachment_name || "") ? ["Не удалось надёжно прочитать сумму. Уточните её в сообщении перед подготовкой платежа."] : [],
-          matched_counterparty_id: "party_alpha"
-        };
-        var assistant = mockAssistant(run, "Счёт прочитан. Проверьте источник каждого поля и сообщите исправления, если они нужны.", [{ id: "card_extract_" + run.id, type: "extraction", data: extracted }], [{ kind: "attachment", id: extracted.attachment_id, label: "Синтетический счёт" }]);
-        mockStep(run, "Документ разобран; сумму требуется проверить", "step_file", "finished");
-        run.status = "completed"; emit("run.updated", run.id, { run: run }); return assistant;
-      }, 350);
+      mockAssistant(run, "В режиме без сервера файл можно открыть. Для распознавания войдите в демосессию.", [{
+        id: "card_extract_" + run.id, type: "extraction", data: { attachment_id: attachments[0], kind: "document" }
+      }], []);
+      run.status = "completed";
+      emit("run.updated", run.id, {run: run});
       return;
     }
     if (/вектор/.test(lower) && !contextSource) {
