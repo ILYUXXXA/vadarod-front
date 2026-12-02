@@ -291,7 +291,8 @@
         from: action.from || shiftDay(booked, -1),
         to: action.to || shiftDay(booked, 2),
         direction: action.direction || "",
-        counterparty_id: action.counterparty_id || transaction.counterparty_id,
+        counterparty_id: Object.hasOwn(action, "counterparty_id")
+          ? action.counterparty_id : transaction.counterparty_id,
       };
       return showStatement(statementAction, label || "Нашёл операцию", {
         transactionId: transaction.id,
