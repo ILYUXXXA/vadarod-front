@@ -1285,6 +1285,7 @@
     var attachmentName = state.file && state.file.name;
     if (text.length > 4000) { toast("Сообщение длиннее 4000 символов"); return; }
     var current = activeChat();
+    var createdChat = !current;
     if (!current) {
       if (state.creatingChat) return;
       state.creatingChat = true;
@@ -1340,13 +1341,19 @@
       };
       optimistic.status = "sending";
       upsertMessage(optimistic);
+      var replacing = state.composerReplaceRunId;
       if (!retryMessage && (!explainRunId || typedExplanation) && !replay && !explainPaymentId) {
         saveDraft("");
         state.composerReplaceRunId = null;
         state.file = null;
         if (file && file.url && state.mode === "http") URL.revokeObjectURL(file.url);
       }
-      render();
+      if (createdChat || replacing !== state.composerReplaceRunId) render();
+      else {
+        var composer = document.getElementById("composer-text");
+        if (composer && composer.value !== state.pendingText) composer.value = state.pendingText;
+        renderChat();
+      }
       if (state.mode === "mock") {
         if (explainRunId) {
           var target = runById(explainRunId);
@@ -1419,7 +1426,9 @@
     if (send) {
       var sending = state.sending || state.creatingChat;
       send.disabled = sending || state.loadingChat || isRunning() || isStoppingCurrent() || !!state.recording || !(state.pendingText.trim() || state.file);
-      send.innerHTML = sending ? spinner : icon("send");
+      if (sending !== send.firstElementChild?.classList.contains("agent-spinner")) {
+        send.innerHTML = sending ? spinner : icon("send");
+      }
       send.setAttribute("aria-busy", String(sending));
       send.setAttribute("aria-label", state.creatingChat ? "Создаём диалог" : state.sending ? "Отправляем сообщение" : "Отправить сообщение");
     }
@@ -1447,22 +1456,73 @@
     }
     if (error) error.innerHTML = state.chatError ? '<p class="error-box">' + escapeHtml(state.chatError) + '</p>' : "";
   }
+  function updateChatNode(current, next) {
+    if (current.isEqualNode(next)) return;
+    if (current.nodeName !== next.nodeName) {
+      current.replaceWith(next);
+      return;
+    }
+    if (current.nodeType === Node.TEXT_NODE) {
+      current.data = next.data;
+      return;
+    }
+    if (current.nodeType !== Node.ELEMENT_NODE) return;
+    Array.from(current.attributes).forEach(function (attr) {
+      if (attr.name === "open" && current.localName === "details" && !current.hasAttribute("data-run-details")) return;
+      if (!next.hasAttribute(attr.name)) current.removeAttribute(attr.name);
+    });
+    Array.from(next.attributes).forEach(function (attr) {
+      if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);
+    });
+    var children = Array.from(next.childNodes);
+    children.forEach(function (child, index) {
+      var existing = current.childNodes[index];
+      if (existing) updateChatNode(existing, child);
+      else current.appendChild(child);
+    });
+    while (current.childNodes.length > children.length) {
+      current.lastChild.remove();
+    }
+  }
+  function updateChatMessages(list) {
+    var pending = document.createElement("template");
+    pending.innerHTML = renderMessages();
+    function key(node) {
+      return node.id || node.dataset.message || node.classList[0];
+    }
+    var nodes = Array.from(pending.content.children);
+    var desired = new Map(nodes.map(function (node) { return [key(node), node.nodeName]; }));
+    var byKey = new Map();
+    Array.from(list.children).forEach(function (node) {
+      var id = key(node);
+      if (desired.get(id) === node.nodeName) byKey.set(id, node);
+      else node.remove();
+    });
+    var before = list.firstElementChild;
+    nodes.forEach(function (next) {
+      var current = byKey.get(key(next));
+      if (current && current.nodeName === next.nodeName) {
+        updateChatNode(current, next);
+        if (current !== before) list.insertBefore(current, before);
+        before = current.nextElementSibling;
+      } else {
+        list.insertBefore(next, before);
+      }
+    });
+  }
   function renderChat() {
     if (!root || state.mode === "login") return;
     var controlStrip = root.querySelector(".agent-control-strip");
     if (controlStrip) controlStrip.outerHTML = renderAgentControls();
     var list = document.getElementById("chat-list");
     if (list) {
-      var atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-      var expanded = Array.from(list.querySelectorAll("details[open]:not([data-run-details])")).map(function (node) { return node.parentElement.id; }).filter(Boolean);
+      var atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 12;
       var focused = list.contains(document.activeElement) ? document.activeElement : null;
       var turn = focused?.closest(".agent-turn, [data-message]");
       var controls = "button, summary, input, a";
       var focusIndex = turn && Array.from(turn.querySelectorAll(controls)).indexOf(focused);
-      var scrollTop = list.scrollTop;
-      list.innerHTML = renderMessages();
-      list.querySelectorAll("details").forEach(function (node) { if (expanded.includes(node.parentElement.id)) node.open = true; });
-      if (focusIndex >= 0 && turn) {
+      updateChatMessages(list);
+      if (focusIndex >= 0 && !focused.isConnected) {
         var next = turn.id ? document.getElementById(turn.id) : list.querySelector('[data-message="' + CSS.escape(turn.dataset.message) + '"]');
         var replacement = next && next.querySelectorAll(controls)[focusIndex];
         if (replacement && replacement.outerHTML === focused.outerHTML) {
@@ -1473,7 +1533,6 @@
           replacement.focus({ preventScroll: true });
         }
       }
-      if (!atBottom) list.scrollTop = scrollTop;
       if (atBottom) list.scrollTop = list.scrollHeight;
     }
     if (state.view && state.view.kind === "payment") {
