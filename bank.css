@@ -1,0 +1,76 @@
+:root {
+  --teal: #177d70;
+  --ink: #172f2a;
+  --muted: #526561;
+  --line: #dbe6e2;
+  --bg: #f0f5f2;
+  --white: #fff;
+}
+@font-face{font-family:SB Sans Interface;src:url("assets/sber-original/fa858a84b8bd074b.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:SB Sans Interface;src:url("assets/sber-original/365a32e16c45c5f6.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap}@font-face{font-family:SB Sans Interface;src:url("assets/sber-original/ccd83ede736cc5d1.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.5 "SB Sans Interface", system-ui, sans-serif; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .58; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid #096b5e; outline-offset: 3px; }
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px; min-height: 60px; padding: 8px clamp(14px, 3vw, 36px); border-bottom: 1px solid var(--line); background: var(--white); }
+.topbar .brand { font-weight: 800; letter-spacing: .12em; }
+.hamb, .back-arrow, .linkbtn { border: 0; background: transparent; color: #15695e; padding: 8px; }
+.hamb { font-size: 23px; }
+.bank-client { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.bank-menu { position: fixed; inset: 0 auto 0 0; margin: 0; width: min(320px, 90vw); height: 100%; max-height: none; padding: 20px; border: 0; color: var(--ink); background: var(--white); box-shadow: 12px 0 36px #152b2526; }
+.bank-menu::backdrop { background: #172e2c70; }
+.bank-menu header, .bank-heading, .panel-head, .row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.bank-menu nav { display: grid; gap: 6px; margin-top: 20px; }
+.bank-menu nav button { text-align: left; width: 100%; color: var(--ink); padding: 12px; border: 0; background: transparent; border-radius: 9px; }
+.bank-menu nav button.active, .bank-menu nav button:hover { color: #14584c; background: #e5f2ec; }
+.wrap { width: min(100%, 1120px); margin-inline: auto; padding: clamp(16px, 3vw, 34px); }
+.wrap h1, .wrap h2 { margin: 0; line-height: 1.2; }
+.wrap h1 { font-size: clamp(23px, 3.2vw, 34px); }
+.wrap h2 { font-size: 19px; }
+.card { padding: clamp(14px, 2.5vw, 24px); margin: 16px 0; border: 1px solid var(--line); border-radius: 16px; background: var(--white); }
+.panel-head { margin-bottom: 12px; }
+.primary, .secondary, .danger { padding: 8px 13px; border: 1px solid transparent; border-radius: 8px; font-size: 14px; font-weight: 600; }
+.primary { background: var(--teal); color: white; }
+.primary:hover:not(:disabled) { background: #13695e; }
+.secondary { background: white; border-color: #c9dbd5; color: var(--ink); }
+.secondary:hover:not(:disabled) { background: #f0f6f3; }
+.danger { background: #fff2f0; border-color: #f1ccc7; color: #91372e; }
+.small, .muted, .bank-helper { color: var(--muted); font-size: 13px; }
+.page-title { display: flex; align-items: center; gap: 10px; padding: 12px clamp(14px, 3vw, 36px); background: #e2efe9; font-size: 18px; }
+.back-arrow { line-height: 1; font-size: 28px; }
+.float-chat { position: fixed; right: 20px; bottom: 20px; z-index: 25; width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--teal); color: #fff; font-size: 23px; }
+.bank-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bank-overview-top { margin-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; gap: 14px; }
+.bank-overview-top > section { margin: 0; }
+.bank-overview-top .bank-actions { margin-top: 12px; }
+.bank-total { display: grid; align-content: center; gap: 7px; color: #fff; background: #245c51; border-color: #245c51; }
+.bank-total strong { font-size: clamp(24px, 4vw, 35px); letter-spacing: -.025em; }
+.bank-account-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px; }
+.bank-account { display: grid; align-content: start; gap: 7px; padding: 14px; border: 1px solid #e3ebe8; border-radius: 10px; }
+.bank-account strong { font-size: 19px; }
+.bank-account p { margin: 0; }
+.bank-rows { list-style: none; padding: 0; margin: 8px 0 0; }
+.bank-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding: 9px 0; overflow-wrap: anywhere; }
+.bank-rows li > div { min-width: 0; }
+.bank-rows .linkbtn { text-align: left; padding: 0; font-weight: 600; }
+.bank-rows small { display: block; color: var(--muted); }
+.bank-amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bank-form { display: grid; gap: 14px; }
+.bank-form .field, .live-bank-filters .field { display: grid; gap: 4px; min-width: 0; }
+.bank-form-grid, .live-bank-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 12px; }
+.bank-form input:not([type=checkbox]), .bank-form select, .bank-form textarea, .live-bank-filters input:not([type=checkbox]), .live-bank-filters select { min-width: 0; width: 100%; padding: 8px; border: 1px solid #b9d1c9; border-radius: 7px; background: white; color: var(--ink); }
+.bank-form fieldset { border: 1px solid var(--line); border-radius: 9px; min-width: 0; }
+.bank-employee { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 165px); align-items: center; gap: 12px; padding: 6px 0; }
+.bank-employee label { overflow-wrap: anywhere; }
+.bank-error { margin: 0; color: #92352f; }
+.bank-error:empty { display: none; }
+.live-statement form .bank-actions { margin-top: 12px; }
+@media (max-width: 560px) {
+  .bank-overview-top { grid-template-columns: 1fr; }
+  .bank-rows li { font-size: 13px; }
+  .bank-actions { gap: 6px; }
+}
+@media (max-width: 900px) {
+  body:has(#screen-agent-bar:not([hidden])) #app { padding-bottom: 88px; }
+}

@@ -24,6 +24,8 @@ const APP_FILES = new Set([
   "/index.html",
   "/agent.js",
   "/agent.css",
+  "/bank.js",
+  "/bank.css",
   "/screen.js",
   "/screen.css",
   "/assets/vendor/marked.umd.js"

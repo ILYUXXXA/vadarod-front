@@ -80,7 +80,7 @@ async function verifyPaymentAt200Percent(t, page, paymentId) {
     await context.addCookies(await page.context().cookies());
     const zoomed = context.pages()[0];
     await zoomed.goto(origin);
-    await zoomed.locator("#chat").click();
+    await zoomed.locator('[data-screen-agent="chat"]').click();
     await zoomed.locator('[data-action="open-payment-screen"][data-payment="' + paymentId + '"]').last().click();
     assert.deepEqual(await zoomed.evaluate(() => [devicePixelRatio, innerWidth]), [2, 360]);
     await fitsViewport(zoomed, ".screen-payment-card");
@@ -97,6 +97,21 @@ test("live search, manual navigation, disabled following, and history", async t 
   await found.waitFor();
   await runState(page, first.run_id, "completed");
   assert.equal(await page.locator(".agent-screen-cursor.visible").count(), 1);
+  const movement = await found.evaluate(async row => {
+    const cursor = row.querySelector(".agent-screen-cursor.parked");
+    const cursorTop = cursor.getBoundingClientRect().top;
+    const rowTop = row.getBoundingClientRect().top;
+    const surface = document.querySelector("#app");
+    surface.style.minHeight = "160vh";
+    window.scrollBy({ top: 100, behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const rowDelta = row.getBoundingClientRect().top - rowTop;
+    const cursorDelta = cursor.getBoundingClientRect().top - cursorTop;
+    surface.style.removeProperty("min-height");
+    return { rowDelta, cursorDelta };
+  });
+  assert.ok(movement.rowDelta < -20);
+  assert.ok(Math.abs(movement.cursorDelta - movement.rowDelta) < 1);
 
   await page.locator("#hamb").click();
   await page.locator('#drawer [data-page="calculations"]').click();
@@ -107,6 +122,7 @@ test("live search, manual navigation, disabled following, and history", async t 
   await page.waitForFunction(() => !window.vadarodAgent.followAgentEnabled());
   await page.locator("#hamb").click();
   await page.locator('#drawer [data-page="calculations"]').click();
+  await page.waitForFunction(() => !window.vadarodAgent.getActiveRun());
   const second = await command(page, "Найди последний платёж Альфе");
   await runState(page, second.run_id, "completed");
   await page.waitForFunction(() => !window.vadarodAgent.getActiveRun());
@@ -115,7 +131,7 @@ test("live search, manual navigation, disabled following, and history", async t 
   await page.locator('[data-action="show-screen"][data-run="' + second.run_id + '"]').last().click();
   await found.waitFor();
   await page.reload();
-  await page.locator("#chat").click();
+  await page.locator('[data-screen-agent="chat"]').click();
   await page.locator("#composer-text").waitFor();
   assert.equal(await found.count(), 0);
   assert.equal(await page.locator(".agent-screen-cursor.visible").count(), 0);

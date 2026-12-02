@@ -298,13 +298,9 @@
       (state.signingIn ? ' disabled' : '') + '></label>' +
       '<button class="btn primary full" id="login-button"' +
       (state.signingIn ? ' disabled aria-busy="true">' + spinner + ' Входим…' : '>Войти') + '</button>' +
-      '<div style="height:12px"></div><button class="btn full" id="local-demo-button"' +
-      (state.signingIn ? ' disabled' : '') + '>Открыть сценарий без сервера</button>' +
-      '<p class="muted" style="font-size:10px;margin-bottom:0">Сценарий без сервера использует заранее подготовленные ответы.</p>' +
       "</section></main>";
     document.getElementById("close-agent-login").onclick = closeChat;
     document.getElementById("login-button").onclick = realLogin;
-    document.getElementById("local-demo-button").onclick = function () { restoreDemo(readLocal() || seed()); };
     document.getElementById("demo-code").addEventListener("keydown", function (e) { if (e.key === "Enter") realLogin(); });
     if (root.classList.contains("open")) document.getElementById("demo-code").focus();
   }
@@ -319,7 +315,6 @@
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
     btn.innerHTML = spinner + " Входим…";
-    document.getElementById("local-demo-button").disabled = true;
     window.vadarodBank?.refresh();
     try {
       state.session = await request("/session", { method: "POST", body: JSON.stringify({ code: code }) });
@@ -884,7 +879,7 @@
     var visible = state.messages.filter(function (m) { return m.chat_id === state.activeChatId; });
     if (!visible.length) {
       return '<div class="chat-empty"><span class="agent-emblem">' + icon("bank") + '</span><h3>Чем помочь?</h3><p>Проверьте счета, найдите операцию или подготовьте платёж.</p><div class="suggestions">' +
-        ['Покажи счета', 'Найди последний платёж Альфе', 'Хватит ли денег до конца месяца?'].map(function (s) { return '<button data-suggest="' + escapeHtml(s) + '">' + escapeHtml(s) + "</button>"; }).join("") +
+        ['Переведи 300 рублей с основного на резервный', 'Повтори последний платёж Альфе', 'Подготовь зарплату всем за декабрь с основного счёта'].map(function (s) { return '<button data-suggest="' + escapeHtml(s) + '">' + escapeHtml(s) + "</button>"; }).join("") +
         "</div></div>";
     }
     var html = visible.map(function (m) {
@@ -1017,9 +1012,13 @@
     var valid = p.status === "pending_confirmation" && new Date(p.expires_at).getTime() > Date.now();
     var uncertain = isUnknownPayment(p.id);
     var immediateError = state.paymentErrors[p.id];
-    var html = '<section class="card-in-chat payment-card" data-payment="' + escapeHtml(p.id) + '"><h3>Платёж · версия ' + escapeHtml(p.version) + '</h3>' +
-      statusPill(st[0], st[1]) + kv("Получатель", p.recipient_name) + kv("УНП", p.recipient_unp) +
-      kv("Счёт получателя", p.recipient_number) + kv("БИК / банк", [p.recipient_bic, p.recipient_bank].filter(Boolean).join(" · ")) +
+    var title = p.kind === "own_transfer" ? "Перевод между своими счетами" : p.kind === "payroll" ? "Зарплатная ведомость" : "Платёж";
+    var recipient = p.kind === "payroll"
+      ? kv("Месяц", p.payroll_period) + (p.payroll_items || []).map(function (item) { return kv(item.name, rub(item.amount_minor)); }).join("")
+      : kv("Получатель", p.recipient_name) + kv("Счёт получателя", p.recipient_number) +
+        (p.recipient_unp ? kv("УНП", p.recipient_unp) + kv("БИК / банк", [p.recipient_bic, p.recipient_bank].filter(Boolean).join(" · ")) : "");
+    var html = '<section class="card-in-chat payment-card" data-payment="' + escapeHtml(p.id) + '"><h3>' + title + ' · версия ' + escapeHtml(p.version) + '</h3>' +
+      statusPill(p.status === "executed" && p.kind && p.kind !== "supplier" ? "Исполнено" : st[0], st[1]) + recipient +
       kv("Счёт списания", p.account_name + " · " + p.account_number) + kv("Назначение", p.purpose) +
       kv("Сумма", rub(p.amount_minor)) + kv("Доступно до решения", rub(p.available_minor)) +
       kv("Срок решения", time(p.expires_at)) +
@@ -1044,7 +1043,9 @@
         (p.document_id ? '<button class="btn" data-source-kind="document" data-source-id="' + escapeHtml(p.document_id) + '">Открыть документ</button>' : "") + "</div>";
     } else if (p.status === "executed" && p.receipt) {
       html += kv("Исполнен", time(p.receipt.executed_at)) + kv("Остаток после операции", rub(p.receipt.ledger_after_minor)) +
+        (p.receipt.credit_transaction_id ? kv("Остаток на счёте зачисления", rub(p.receipt.credit_ledger_after_minor)) : "") +
         '<div class="card-actions"><button class="btn" data-source-kind="transaction" data-source-id="' + escapeHtml(p.receipt.transaction_id) + '">Открыть движение</button>' +
+        (p.receipt.credit_transaction_id ? '<button class="btn" data-source-kind="transaction" data-source-id="' + escapeHtml(p.receipt.credit_transaction_id) + '">Открыть зачисление</button>' : "") +
         '<button class="btn" data-source-kind="document" data-source-id="' + escapeHtml(p.receipt.document_id) + '">Квитанция</button></div>';
     }
     return html + "</section>";
@@ -2414,6 +2415,9 @@
     usesMockData: function () { return state.mode === "mock"; },
     loadingBankSession: function () { return state.mode === "boot" || state.loadingBankSession || state.signingIn; },
     decidePayment: decidePayment,
+    createBankPayment: function (payload, key) {
+      return request("/payments", { method: "POST", idempotency: key, body: JSON.stringify(payload) });
+    },
     refreshPayment: refreshPayment,
     cachePayment: upsertPayment,
     getPayment: function (id) { return state.payments[id]; },

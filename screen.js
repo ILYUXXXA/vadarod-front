@@ -56,6 +56,7 @@
     return new Date(value).toLocaleString("ru-RU", {
       dateStyle: "short",
       timeStyle: "short",
+      timeZone: "Europe/Minsk",
     });
   }
 
@@ -114,9 +115,7 @@
       '<div class="page-title agent-bank-title"><button class="back-arrow" type="button" data-screen-action="overview" aria-label="К обзору">‹</button>' +
       '<span>' + escapeHtml(title) + '</span>' + (subtitle ? '<small>' + escapeHtml(subtitle) + '</small>' : '') +
       '</div><div class="wrap agent-live-wrap">' + body + '</div>';
-    document.querySelectorAll("#navItems [data-page]").forEach(function (button) {
-      button.classList.toggle("active", button.dataset.page === activePage);
-    });
+    window.vadarodBank.updateNavigation(activePage);
     bindScreenActions();
     updateBar(state.activeLabel);
   }
@@ -299,6 +298,51 @@
     }
   }
 
+  async function showTransactionDetails(id) {
+    pauseFollowing("Операция открыта вручную");
+    var navigation = startNavigation();
+    loadingScreen("Операция", "Загружаем реквизиты");
+    try {
+      var item = await request("/transactions/" + encodeURIComponent(id), state.navigationRequest.signal);
+      if (navigation !== state.navigation) return;
+      pageShell("Операция", "", '<section class="card screen-payment-card"><h2>' + escapeHtml(item.purpose) + '</h2>' +
+        '<div class="screen-payment-grid">' +
+        paymentRow("Дата проводки", moment(item.booked_at)) +
+        paymentRow("Счёт", account(item.account_id)?.name) +
+        paymentRow("Сумма", (item.direction === "debit" ? "−" : "+") + money(item.amount_minor)) +
+        (item.counterparty_name ? paymentRow("Получатель или отправитель", item.counterparty_name) : "") +
+        '</div><div class="screen-payment-actions">' +
+        '<button class="secondary" type="button" data-screen-statement="' + escapeHtml(item.account_id) + '">К выписке</button>' +
+        (item.document_id ? '<button class="secondary" type="button" data-screen-document="' + escapeHtml(item.document_id) + '">Открыть документ</button>' : '') +
+        '</div></section>', "statement");
+    } catch (error) {
+      if (navigation === state.navigation) errorScreen("Операция", readableError(error), function () { showTransactionDetails(id); });
+    }
+  }
+
+  async function showDocument(id) {
+    pauseFollowing("Документ открыт вручную");
+    var navigation = startNavigation();
+    loadingScreen("Документ", "Загружаем банковский документ");
+    try {
+      var item = await request("/documents/" + encodeURIComponent(id), state.navigationRequest.signal);
+      if (navigation !== state.navigation) return;
+      if (item.payment_id) return showPayment(item.payment_id, "Открываю квитанцию");
+      pageShell("Документ", "", '<section class="card screen-payment-card"><h2>Платёжное поручение</h2>' +
+        '<div class="screen-payment-grid">' +
+        paymentRow("Номер", item.number || item.id) +
+        paymentRow("Дата", day(item.date)) +
+        paymentRow("Статус", item.status.label) +
+        paymentRow("Сумма", item.amount_minor == null ? "—" : money(item.amount_minor)) +
+        paymentRow("Получатель", item.counterparty?.name) +
+        paymentRow("Назначение", item.purpose) + '</div>' +
+        (item.transaction_id ? '<div class="screen-payment-actions"><button class="secondary" type="button" data-screen-detail="' +
+          escapeHtml(item.transaction_id) + '">Открыть операцию</button></div>' : '') + '</section>', "statement");
+    } catch (error) {
+      if (navigation === state.navigation) errorScreen("Документ", readableError(error), function () { showDocument(id); });
+    }
+  }
+
   var paymentStatuses = {
     pending_confirmation: ["Ожидает вашего решения", "warn"],
     superseded: ["Заменён новой версией", ""],
@@ -344,6 +388,9 @@
     var payment = state.payment;
     if (!payment) return;
     var status = paymentStatuses[payment.status] || [payment.bank_status_label || payment.status, ""];
+    var payroll = payment.kind === "payroll";
+    var transfer = payment.kind === "own_transfer";
+    var title = payroll ? "Зарплатная ведомость" : transfer ? "Перевод между своими счетами" : "Платёжное поручение";
     var deciding = state.decisions[payment.id] || "";
     var decisionState = window.vadarodAgent.paymentDecisionState(payment.id);
     var refreshButton = '<button class="secondary" type="button" data-payment-action="refresh" data-payment-id="' + escapeHtml(payment.id) + '"' +
@@ -359,7 +406,8 @@
       actions = '<div class="screen-payment-actions">' +
         '<button class="primary" type="button" data-payment-decision="confirm" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (valid && !deciding && !decisionState.uncertain ? "" : "disabled") + '>' +
         (deciding === "confirm" ? '<span class="screen-loader small"></span> Отправляем…' : "Подтвердить и отправить " + money(payment.amount_minor)) + '</button>' +
-        '<button class="secondary" type="button" data-payment-action="edit" data-payment-id="' + escapeHtml(payment.id) + '" ' + (deciding ? "disabled" : "") + '>Изменить</button>' +
+        (payment.chat_id && !transfer && !payroll ? '<button class="secondary" type="button" data-payment-action="edit" data-payment-id="' +
+          escapeHtml(payment.id) + '" ' + (deciding ? "disabled" : "") + '>Изменить</button>' : "") +
         '<button class="secondary danger" type="button" data-payment-decision="cancel" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (deciding ? "disabled" : "") + '>' +
         (deciding === "cancel" ? '<span class="screen-loader small"></span> Отменяем…' : "Отменить") + '</button></div>' +
         '<p class="screen-payment-consent">Подтверждение относится только к показанной версии ' + payment.version + '. Агент не может нажать эту кнопку.</p>' +
@@ -370,29 +418,53 @@
     } else if (payment.status === "executed" && payment.receipt) {
       actions = '<div class="screen-payment-actions">' +
         '<button class="secondary" type="button" data-payment-action="transaction" data-id="' + escapeHtml(payment.receipt.transaction_id) + '" data-account="' + escapeHtml(payment.account_id) + '">Открыть движение</button>' +
-        '<button class="secondary" type="button" data-payment-action="explain" data-payment-id="' + escapeHtml(payment.id) + '">Почему такой расчёт?</button></div>';
+        (payment.receipt.credit_transaction_id ? '<button class="secondary" type="button" data-payment-action="transaction" data-id="' +
+          escapeHtml(payment.receipt.credit_transaction_id) + '" data-account="' + escapeHtml(payment.destination_account_id) + '">Открыть зачисление</button>' : "") +
+        (!transfer && !payroll ? '<button class="secondary" type="button" data-screen-document="' +
+          escapeHtml(payment.receipt.document_id) + '">Открыть документ</button>' : "") +
+        '</div>';
     }
     var receipt = payment.receipt
       ? '<div class="screen-receipt"><span>Исполнен</span><b>' + moment(payment.receipt.executed_at) + '</b>' +
-        '<span>Остаток после операции</span><b>' + money(payment.receipt.ledger_after_minor) + '</b></div>'
+        '<span>Остаток на счёте списания</span><b>' + money(payment.receipt.ledger_after_minor) + '</b>' +
+        (payment.receipt.credit_transaction_id ? '<span>Остаток на счёте зачисления</span><b>' +
+          money(payment.receipt.credit_ledger_after_minor) + '</b>' : "") + '</div>'
       : "";
+    var recipient = payroll ? paymentRow("Месяц", payment.payroll_period) :
+      paymentRow(transfer ? "Счёт зачисления" : "Получатель", payment.recipient_name + (transfer ? " · " + payment.recipient_number : "")) +
+      (transfer ? "" : paymentRow("УНП", payment.recipient_unp) + paymentRow("Счёт получателя", payment.recipient_number) +
+        paymentRow("Банк", [payment.recipient_bank, payment.recipient_bic].filter(Boolean).join(" · ")));
+    var employees = payroll ? '<ul class="bank-rows" aria-label="Получатели ведомости">' +
+      payment.payroll_items.map(function (item) { return '<li><div>' + escapeHtml(item.name) +
+        '<small>Счёт ••' + escapeHtml(item.number.slice(-4)) + (payment.receipt ? ' · Выплачено' : '') +
+        '</small></div><b>' + money(item.amount_minor) + '</b></li>'; }).join("") + '</ul>' : "";
     var body =
-      '<div class="agent-live-heading"><div><span class="screen-kicker">Платёжное поручение</span><h1>Проверьте платёж</h1>' +
-      '<p>Решение принимает только пользователь. После подтверждения реквизиты этого снимка отправляются в банк.</p></div>' +
+      '<div class="agent-live-heading"><div><h1>' + (payment.status === "executed" ? "Квитанция" : title) + '</h1></div>' +
       '<button class="secondary" type="button" data-screen-action="chat">К агенту</button></div>' +
       '<section class="card screen-payment-card" data-screen-target="payment-summary">' +
       '<div class="screen-payment-head"><div><span class="screen-status ' + status[1] + '" data-screen-target="payment-status">' + escapeHtml(status[0]) + '</span>' +
       '<h2>' + money(payment.amount_minor) + '</h2><p>' + escapeHtml(payment.recipient_name) + '</p></div>' +
       '<span class="screen-version">Версия ' + payment.version + '</span></div>' +
       '<div class="screen-payment-grid">' +
-      paymentRow("Получатель", payment.recipient_name) + paymentRow("УНП", payment.recipient_unp) +
-      paymentRow("Счёт получателя", payment.recipient_number) + paymentRow("Банк", [payment.recipient_bank, payment.recipient_bic].filter(Boolean).join(" · ")) +
+      recipient +
       paymentRow("Счёт списания", payment.account_name + " · " + payment.account_number) +
       paymentRow("Доступно до решения", money(payment.available_minor)) +
       paymentRow("Назначение", payment.purpose) + paymentRow("Срок решения", moment(payment.expires_at)) +
-      '</div>' + source + forecast + receipt + actions +
+      '</div>' + employees + source + forecast + receipt + actions +
       (decisionState.error || payment.reason ? '<p role="status">' + escapeHtml(decisionState.error || payment.reason) + '</p>' : '') + '</section>';
-    pageShell("Предпросмотр платежа", "", body, "home");
+    pageShell(title, "", body, payroll ? "salary" : "calculations");
+    queuePaymentRefresh(payment);
+  }
+
+  function queuePaymentRefresh(payment) {
+    if (state.paymentPoll || state.paymentPolls >= 20 ||
+        !["submitting", "accepted"].includes(payment.status)) return;
+    state.paymentPoll = setTimeout(function () {
+      state.paymentPoll = null;
+      if (state.kind !== "payment" || state.paymentId !== payment.id) return;
+      state.paymentPolls += 1;
+      window.vadarodAgent.refreshPayment(payment.id);
+    }, 850);
   }
 
   function paymentRow(label, value) {
@@ -438,10 +510,15 @@
       };
     });
     document.querySelectorAll("[data-screen-transaction]").forEach(function (row) {
-      row.onclick = function () {
-        pauseFollowing("Операция открыта вручную");
-        showTransaction({ transaction_id: row.dataset.screenTransaction }, "Открываю операцию");
+      row.onclick = function (event) {
+        if (!event.target.closest("button")) showTransactionDetails(row.dataset.screenTransaction);
       };
+    });
+    document.querySelectorAll("[data-screen-detail]").forEach(function (button) {
+      button.onclick = function () { showTransactionDetails(button.dataset.screenDetail); };
+    });
+    document.querySelectorAll("[data-screen-document]").forEach(function (button) {
+      button.onclick = function () { showDocument(button.dataset.screenDocument); };
     });
     document.querySelectorAll("[data-screen-action]").forEach(function (button) {
       button.onclick = function () {
@@ -528,7 +605,7 @@
     if (state.kind === "overview") refreshAccounts();
     if (payment.status !== "executed" || state.kind !== "statement" || window.vadarodBank.currentPage() !== "statement") return;
     var data = state.statement;
-    if (data?.accountId === payment.account_id) {
+    if (data?.accountId === payment.account_id || data?.accountId === payment.destination_account_id) {
       showStatement(statementAction(data), "", { focus: false, automatic: true });
     }
   }
@@ -577,6 +654,9 @@
   }
 
   function startNavigation(loadingLabel) {
+    clearTimeout(state.paymentPoll);
+    state.paymentPoll = null;
+    state.paymentPolls = 0;
     state.kind = "loading";
     state.paymentId = null;
     state.paymentOpening = false;
@@ -818,6 +898,7 @@
   function updateBar(label) {
     var bar = ensureBar();
     bar.hidden = !state.session && !state.activeRunId;
+    document.getElementById("chat").hidden = !bar.hidden;
     var copy = bar.querySelector("#screen-agent-label");
     if (copy) copy.textContent = state.navigationLoading || label || "Готов помочь";
     bar.classList.toggle("is-loading", !!state.navigationLoading);
@@ -846,6 +927,7 @@
     var current = window.vadarodBank.currentPage();
     if (current === "home") return showOverview({ refresh: false });
     if (current === "statement") return showStatement({}, "", { focus: false });
+    window.vadarodBank.refresh();
   }
 
   function reset() {
@@ -883,6 +965,7 @@
   }
 
   window.vadarodScreen = {
+    read: request,
     applyUi: applyUi,
     notifyRun: notifyRun,
     updatePayment: updatePayment,
