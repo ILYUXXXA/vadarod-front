@@ -37,17 +37,15 @@
     activity: "", toastTimer: null, error: "", mockSeqs: {}, decisionKeys: {}, expiryTimers: {},
     historyOpen: false, chatCursor: null, deletingChat: false, expandedRuns: new Map(),
     drafts: {}, voiceError: "", paymentErrors: {}, unknownDecisions: {},
+    stoppingRuns: {}, stopKeys: {}, screenUi: new Map(),
   };
   var root = null;
   var initialized = false;
   window.openAgentChat = function () {
     root = document.getElementById("agent-root");
-    if (!root) { root = document.createElement("div"); root.id = "agent-root"; document.body.appendChild(root); root.addEventListener("click", function (e) { if (e.target === root) closeChat(); }); }
+    if (!root) { root = document.createElement("div"); root.id = "agent-root"; document.body.appendChild(root); }
     state.openTrigger = document.activeElement;
-    state.inertBackground = Array.from(document.body.children).filter(function (element) {
-      return element !== root && !element.inert && !["SCRIPT", "STYLE"].includes(element.tagName);
-    });
-    state.inertBackground.forEach(function (element) { element.inert = true; });
+    document.body.classList.add("agent-open");
     root.classList.add("open");
     if (!initialized) { initialized = true; render(); checkSession(); }
     else { render(); (root.querySelector("#composer-text") || root.querySelector("input"))?.focus(); }
@@ -160,7 +158,7 @@
         expires_at: new Date(Date.now() + 8 * 3600000).toISOString(),
         csrf_token: "mock-csrf", business_date: DEMO_DAY,
         client: { id: "client_demo", name: "DEMO · ИП Александр Иванов" },
-        preferences: { tone: "neutral", verbosity: "brief", follow_agent: false },
+        preferences: { tone: "neutral", verbosity: "brief", follow_agent: true },
         speech_mode: "browser", local_model_url: null
       },
       accounts: accounts, transactions: tx, chats: [], activeChatId: null,
@@ -251,8 +249,9 @@
       state.activeChatId = state.chats[0] && state.chats[0].id || null;
       restoreDraft(state.activeChatId);
       state.accountId = state.accounts[0] && state.accounts[0].id;
-      if (state.activeChatId) await loadChatHttp(state.activeChatId);
       state.mode = "http";
+      if (window.vadarodScreen) await window.vadarodScreen.syncSession(state.session, state.accounts);
+      if (state.activeChatId) await loadChatHttp(state.activeChatId);
       render();
     } catch (e) {
       state.mode = "login";
@@ -320,6 +319,7 @@
     state.voiceError = "";
     state.composerReplaceRunId = null;
     state.activity = "";
+    state.screenUi.clear();
     state.historyOpen = false;
     if (state.mode === "mock") { saveLocal(); render(true); return; }
     state.messages = [];
@@ -497,6 +497,15 @@
       run.status = "waiting_input";
       run.question = d.question;
     }
+    if (d.ui && window.vadarodScreen) {
+      var uiContext = {
+        runId: packet.run_id,
+        seq: packet.seq,
+        label: d.step && (d.step.action_label || d.step.label) || d.payment && "Проверяю платёж" || "Действие агента",
+      };
+      state.screenUi.set(packet.run_id, { ui: d.ui, meta: uiContext });
+      window.vadarodScreen.applyUi(d.ui, uiContext);
+    }
     saveLocal();
     if (packet.chat_id === state.activeChatId) renderChat();
   }
@@ -510,12 +519,14 @@
     if (!run) return;
     var i = state.runs.findIndex(function (x) { return x.id === run.id; });
     if (i >= 0) state.runs[i] = Object.assign({}, state.runs[i], run); else state.runs.push(run);
+    if (window.vadarodScreen && run.chat_id === state.activeChatId) window.vadarodScreen.notifyRun(run);
   }
   function upsertPayment(payment) {
     if (!payment) return;
     var old = state.payments[payment.id];
     if (old && payment.revision < old.revision) return;
     state.payments[payment.id] = payment;
+    if (window.vadarodScreen) window.vadarodScreen.updatePayment(payment);
     if (payment.status !== "pending_confirmation") {
       clearUnknownPayment(payment.id);
       if (payment.status !== "reconciling") delete state.paymentErrors[payment.id];
@@ -546,7 +557,7 @@
     var selection = inputFocused ? [active.selectionStart, active.selectionEnd] : null;
     var oldDialog = root.querySelector(".agent-delete-dialog[open]");
     if (oldDialog) { renderChat(); return; }
-    root.innerHTML = '<div class="agent-chat-shell" role="dialog" aria-modal="true" aria-label="Банковский помощник">' + chatPanel() + '</div>';
+    root.innerHTML = '<aside class="agent-chat-shell" aria-label="Банковский помощник">' + chatPanel() + '</aside>';
     bindChat();
     updateComposer();
     if (resetScroll || atEnd) scrollMessages();
@@ -576,7 +587,9 @@
     error: '<path d="M12 7v5m0 4h.01"/><circle cx="12" cy="12" r="9"/>',
     wait: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
-    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>'
+    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+    eye: '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.7"/>',
+    eyeoff: '<path d="m3 3 18 18M9.8 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.2 2.7M6.4 7.9C3.9 9.7 2.5 12 2.5 12s3.5 6 9.5 6c1.1 0 2.1-.2 3-.5"/><path d="M10.4 10.4a2.3 2.3 0 0 0 3.2 3.2"/>'
   };
   function icon(name) {
     return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
@@ -594,6 +607,38 @@
       }).join("") + '</ul>' : '<p class="agent-history-empty">Здесь будут ваши диалоги.</p>') +
       (state.chatCursor ? '<button class="link-button agent-more-chats" data-action="more-chats">Показать ещё</button>' : '');
   }
+  function currentActiveRun() {
+    return state.runs.find(function (run) {
+      return run.chat_id === state.activeChatId &&
+        ["queued", "running", "waiting_input", "waiting_confirmation"].includes(run.status);
+    }) || null;
+  }
+  function isStoppingCurrent() {
+    var run = currentActiveRun();
+    return !!(run && state.stoppingRuns[run.id]);
+  }
+  function agentFollowEnabled() {
+    return !state.session || !state.session.preferences || state.session.preferences.follow_agent !== false;
+  }
+  function renderAgentControls() {
+    var run = currentActiveRun();
+    var stopping = run && state.stoppingRuns[run.id];
+    var current = run && (run.steps || []).filter(function (step) { return step.status === "running"; }).slice(-1)[0];
+    var label = current ? current.action_label || current.label :
+      run && run.status === "waiting_confirmation" ? "Платёж ждёт вашего решения" :
+      run && run.status === "waiting_input" ? "Нужен ваш ответ" :
+      run ? "Агент выполняет запрос" : "Действия агента";
+    return '<div class="agent-control-strip"><span class="agent-live-dot" aria-hidden="true"></span>' +
+      '<div class="agent-control-copy"><b>' + escapeHtml(label) + '</b><small>' +
+      (agentFollowEnabled() ? "Курсор следует за действиями" : "Автопереходы выключены") + '</small></div>' +
+      (run && window.vadarodScreen ? '<button class="agent-control-button" data-action="show-screen" data-run="' + escapeHtml(run.id) + '">На экране</button>' : "") +
+      '<button class="agent-follow-button" data-action="toggle-follow" aria-pressed="' + agentFollowEnabled() + '" title="' +
+      (agentFollowEnabled() ? "Скрыть автопереходы и курсор" : "Показывать действия агента на экране") + '">' +
+      icon(agentFollowEnabled() ? "eye" : "eyeoff") + '</button>' +
+      (run ? '<button class="agent-stop-button" data-action="stop-run" data-run="' + escapeHtml(run.id) + '" ' + (stopping ? "disabled" : "") + '>' +
+        icon("stop") + '<span>' + (stopping ? "Останавливаю…" : "Остановить") + '</span></button>' : "") +
+      '</div>';
+  }
   function chatPanel() {
     var chat = activeChat();
     var busy = state.loadingChat || state.sending || isRunning();
@@ -604,7 +649,7 @@
       '<div class="agent-header-actions">' + (chat ? '<details class="agent-chat-menu"><summary aria-label="Действия с диалогом" title="Действия с диалогом">' + icon("dots") + '</summary>' +
       '<button data-action="delete-chat">' + icon("trash") + 'Удалить чат</button></details>' : '') +
       iconButton("preferences", "settings", "Настройки общения", 'aria-expanded="' + !!state.preferencesOpen + '"') +
-      iconButton("close-chat", "close", "Закрыть чат") + '</div></header>' +
+      iconButton("close-chat", "close", "Закрыть чат") + '</div></header>' + renderAgentControls() +
       '<div class="agent-workspace"><nav id="agent-history" class="agent-history' + (state.historyOpen ? ' visible' : '') + '" aria-label="История диалогов">' + renderHistory() + '</nav>' +
       '<div class="agent-conversation"><div class="chat-list" id="chat-list" aria-label="Переписка"' + (state.view ? ' hidden' : '') + '>' + renderMessages() + '</div>' +
       '<div class="agent-visually-hidden" id="agent-progress-announcement" role="status">' + escapeHtml(progressAnnouncement()) + '</div>' +
@@ -650,19 +695,22 @@
       running ? (last && last.status === "failed" ? "Повторяю запрос к банку" : "Готовлю следующий шаг") :
       run.status === "waiting_input" ? "Нужно уточнение" :
       run.status === "waiting_confirmation" ? "Платёж ждёт подтверждения" :
-      run.status === "failed" ? "Запрос завершился с ошибкой" : "Шаги агента";
+      run.status === "failed" ? "Запрос завершился с ошибкой" :
+      run.status === "cancelled" ? "Остановлено пользователем" : "Шаги агента";
     var result = '<div class="agent-turn" id="turn-' + escapeHtml(run.id) + '">';
     if (run.steps.length || running) {
       result += '<details class="agent-run" data-run-details="' + escapeHtml(run.id) + '"' +
         (state.expandedRuns.get(run.id) ? ' open' : '') + '><summary>' +
-        (running || current ? '<span class="agent-spinner" aria-hidden="true"></span>' : icon(run.status === "failed" ? "error" : "wait")) +
+        (running || current ? '<span class="agent-spinner" aria-hidden="true"></span>' :
+          icon(run.status === "failed" ? "error" : run.status === "cancelled" ? "stop" : "wait")) +
         '<span class="agent-step-summary">' + escapeHtml(label) + '</span>' +
         (run.steps.length ? '<span class="agent-step-count">' + run.steps.length + '</span>' : '') + icon("chevron") + '</summary>' +
         '<ol class="run-steps">' + run.steps.map(function (step) {
           var action = step.action_label || state.stepActions.get(run.id + ":" + step.id) || step.label;
           var resultText = step.status !== "running" && step.label !== action ? step.label : "";
-          var status = { running: "В работе", done: "Готово", failed: "Ошибка" }[step.status];
-          return '<li class="agent-run-step">' + (step.status === "running" ? '<span class="agent-spinner"></span>' : icon(step.status === "failed" ? "error" : "check")) +
+          var status = { running: "В работе", done: "Готово", failed: "Ошибка", cancelled: "Остановлено" }[step.status];
+          return '<li class="agent-run-step">' + (step.status === "running" ? '<span class="agent-spinner"></span>' :
+            icon(step.status === "failed" ? "error" : step.status === "cancelled" ? "stop" : "check")) +
             '<div class="agent-step-text"><b>' + escapeHtml(action) + '</b>' +
             (resultText ? '<p>' + escapeHtml(resultText) + '</p>' : '') + (step.source ? renderSources([step.source]) : '') +
             '</div><span class="agent-step-status">' + escapeHtml(status) + '</span></li>';
@@ -674,6 +722,12 @@
       if (run.error.recovery === "retry_read") result += '<button class="btn small" data-action="retry-run" data-run="' + run.id + '">Повторить запрос</button>';
       if (run.error.recovery === "check_payment" && run.payment_id) result += '<button class="btn small" data-action="refresh-payment" data-payment="' + run.payment_id + '">Обновить статус</button>';
       result += '</div></div>';
+    }
+    if (run.status === "cancelled") {
+      result += '<div class="agent-run-result agent-stopped-note"><b>Остановлено вами.</b> Подготовленный черновик, если он был, остаётся доступен для отдельного решения.</div>';
+    }
+    if (window.vadarodScreen && (run.payment_id || state.screenUi.has(run.id) || run.steps.some(function (step) { return step.source; }))) {
+      result += '<button class="agent-explain" data-action="show-screen" data-run="' + escapeHtml(run.id) + '">Показать на экране</button>';
     }
     if (!running && (run.steps.length || run.question || run.error)) {
       result += '<button class="agent-explain" data-action="explain-run" data-run="' + escapeHtml(run.id) + '">Объяснить</button>';
@@ -816,7 +870,6 @@
     if (!p) return '<section class="card-in-chat"><h3>Предпросмотр платежа</h3><p>Загружаем актуальное состояние…</p></section>';
     var st = STATUS[p.status] || [p.bank_status_label || p.status, ""];
     var valid = p.status === "pending_confirmation" && new Date(p.expires_at).getTime() > Date.now();
-    var deciding = state.decisions[p.id];
     var uncertain = isUnknownPayment(p.id);
     var immediateError = state.paymentErrors[p.id];
     var html = '<section class="card-in-chat payment-card" data-payment="' + escapeHtml(p.id) + '"><h3>Платёж · версия ' + escapeHtml(p.version) + '</h3>' +
@@ -827,16 +880,18 @@
       kv("Срок решения", time(p.expires_at)) +
       (p.source ? renderSources([p.source]) : "") + (p.forecast ? forecastCard(p.forecast, "payment") : "");
     if (p.reason || immediateError) html += '<p class="error-box" role="status">' + escapeHtml(immediateError || p.reason) + "</p>";
-    if (uncertain && p.status === "pending_confirmation") {
-      html += '<p class="notice" role="status">Ответ на отправку потерян. Сначала обновите статус поручения.</p><div class="card-actions">' +
-        '<button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '">Обновить статус</button>' +
-        '<button class="btn danger" data-decision="cancel" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '">Отменить черновик</button></div>';
-    } else if (p.status === "pending_confirmation") {
-      html += '<div class="card-actions"><button class="btn primary" data-decision="confirm" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '" ' + (valid && !deciding ? "" : "disabled") +
-        (deciding === "confirm" ? ' aria-busy="true"><span class="agent-spinner"></span> Отправляем…' : '>Подтвердить и отправить ' + rub(p.amount_minor)) +
-        '</button><button class="btn" data-action="edit-payment" data-payment="' + escapeHtml(p.id) + '"' + (deciding ? " disabled" : "") + '>Изменить</button><button class="btn danger" data-decision="cancel" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '" ' + (deciding ? "disabled" : "") +
-        (deciding === "cancel" ? ' aria-busy="true"><span class="agent-spinner"></span> Отменяем…' : '>Отменить') + '</button></div>' +
-        '<p class="muted">Подтверждение создаёт и отправляет одно поручение по этому снимку. Дефицит прогноза сам по себе не запрещает оплату.</p>';
+    if (p.status === "pending_confirmation") {
+      if (uncertain) html += '<p class="notice" role="status">' + (state.mode === "http" ? "Ответ на отправку потерян. Откройте предпросмотр на банковском экране и сначала обновите статус." : "Ответ на отправку потерян. Проверьте статус перед решением.") + '</p>';
+      if (state.mode === "mock") {
+        html += '<div class="card-actions"><button class="btn primary" data-decision="confirm" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '" ' + (valid ? "" : "disabled") + '>Подтвердить и отправить ' + rub(p.amount_minor) + '</button>' +
+          '<button class="btn" data-action="edit-payment" data-payment="' + escapeHtml(p.id) + '">Изменить</button>' +
+          '<button class="btn danger" data-decision="cancel" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '">Отменить</button></div>';
+      } else {
+        html += '<div class="card-actions"><button class="btn primary" data-action="open-payment-screen" data-payment="' + escapeHtml(p.id) + '">' +
+          (valid ? "Проверить и подтвердить на экране" : "Открыть актуальный статус") + '</button>' +
+          '<button class="btn" data-action="explain-payment" data-payment="' + escapeHtml(p.id) + '">Почему такой расчёт?</button></div>' +
+          '<p class="muted">Реквизиты и решение находятся на банковском экране. Агент не может подтвердить платёж самостоятельно.</p>';
+      }
     } else if (["reconciling", "submitting", "accepted", "awaiting_second_signature"].includes(p.status)) {
       html += '<div class="card-actions"><button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '">Обновить статус</button>' +
         (p.document_id ? '<button class="btn" data-source-kind="document" data-source-id="' + escapeHtml(p.document_id) + '">Открыть документ</button>' : "") + "</div>";
@@ -845,7 +900,6 @@
         '<div class="card-actions"><button class="btn" data-source-kind="transaction" data-source-id="' + escapeHtml(p.receipt.transaction_id) + '">Открыть движение</button>' +
         '<button class="btn" data-source-kind="document" data-source-id="' + escapeHtml(p.receipt.document_id) + '">Квитанция</button></div>';
     }
-    if (p.status === "pending_confirmation") html += '<div class="card-actions"><button class="btn small" data-action="explain-payment" data-payment="' + escapeHtml(p.id) + '">Почему такой расчёт?</button></div>';
     return html + "</section>";
   }
   function transactionInfo(t, link) {
@@ -893,13 +947,16 @@
     var val = map[value] || value;
     var old = state.session.preferences[key];
     if (state.mode === "mock") {
-      state.session.preferences[key] = val; saveLocal(); toast("Настройка сохранена"); render(); return;
+      state.session.preferences[key] = val; saveLocal();
+      if (key === "follow_agent" && window.vadarodScreen) window.vadarodScreen.followPreferenceChanged(val);
+      toast("Настройка сохранена"); render(); return;
     }
     if (state.settingsBusy) return;
     state.settingsBusy = true;
     try {
       var body = {}; body[key] = val;
       state.session.preferences = await request("/preferences", { method: "PATCH", body: JSON.stringify(body) });
+      if (key === "follow_agent" && window.vadarodScreen) window.vadarodScreen.followPreferenceChanged(val);
       render(); toast("Настройка сохранена");
     } catch (e) {
       state.session.preferences[key] = old; render(); showError(e);
@@ -962,6 +1019,10 @@
       if (node) node.scrollIntoView({ block: "center" });
       else showError(new Error("Сообщение отсутствует в текущем диалоге."));
       return;
+    }
+    if (state.mode === "http" && window.vadarodScreen && ["overview", "account", "statement", "transaction", "payment"].includes(kind)) {
+      if (window.innerWidth <= 900) closeChat();
+      return window.vadarodScreen.openSource(kind, id);
     }
     if (!Object.hasOwn(sourceTitles, kind)) return;
     var previous = state.view;
@@ -1027,11 +1088,14 @@
   function renderPendingPaymentNotice() {
     var pending = pendingPaymentRun();
     if (!pending || state.composerReplaceRunId) return "";
+    var action = state.mode === "http"
+      ? 'data-action="open-payment-screen" data-payment="' + escapeHtml(pending.payment_id) + '"'
+      : 'data-source-kind="payment" data-source-id="' + escapeHtml(pending.payment_id) + '"';
     return '<div class="agent-pending-payment"><span>Черновик ждёт вашего решения. Другую задачу можно начать в новом диалоге.</span>' +
-      '<button class="btn small" data-source-kind="payment" data-source-id="' + escapeHtml(pending.payment_id) + '">К предпросмотру</button></div>';
+      '<button class="btn small" ' + action + '>' + (state.mode === "http" ? "Открыть на экране" : "К предпросмотру") + '</button></div>';
   }
   async function sendMessage(text, contextSource, replaceRunId, explainPaymentId, retryKey, replay, explainRunId) {
-    if (state.sending || state.loadingChat || (state.recording && !explainRunId)) return;
+    if (state.sending || state.loadingChat || isStoppingCurrent() || (state.recording && !explainRunId)) return;
     var typedExplanation = false;
     var why = /^(?:почему(?: ты так решил| такой расч[её]т| ты задал этот вопрос| возникла ошибка)?|объясни)[?!.\s]*$/i.test(text);
     if (!explainRunId && why && !explainPaymentId && !state.file && !retryKey) {
@@ -1193,7 +1257,7 @@
     var pendingPayment = document.getElementById("agent-pending-payment");
     if (slot) slot.innerHTML = renderAttachment();
     if (send) {
-      send.disabled = state.sending || state.loadingChat || isRunning() || !!state.recording || !(state.pendingText.trim() || state.file);
+      send.disabled = state.sending || state.loadingChat || isRunning() || isStoppingCurrent() || !!state.recording || !(state.pendingText.trim() || state.file);
       send.innerHTML = state.sending ? '<span class="agent-spinner" aria-hidden="true"></span>' : icon("send");
       send.setAttribute("aria-label", state.sending ? "Отправляем сообщение" : "Отправить сообщение");
     }
@@ -1223,6 +1287,8 @@
   }
   function renderChat() {
     if (!root || state.mode === "login") return;
+    var controlStrip = root.querySelector(".agent-control-strip");
+    if (controlStrip) controlStrip.outerHTML = renderAgentControls();
     var list = document.getElementById("chat-list");
     if (list) {
       var atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
@@ -1539,6 +1605,78 @@
     if (input) { input.value = state.pendingText; input.focus(); }
     toast("Транскрипт добавлен в текст. Проверьте его и нажмите «Отправить».");
   }
+  function startPaymentEdit(paymentId) {
+    var pay = state.payments[paymentId];
+    if (!pay) return;
+    state.view = null;
+    state.composerReplaceRunId = pay.run_id;
+    saveDraft("Измени платёж для " + pay.recipient_name + ": ");
+    render();
+    document.getElementById("composer-text")?.focus();
+  }
+  function explainPayment(paymentId) {
+    state.view = null;
+    render();
+    sendMessage("Почему такой расчёт?", null, null, paymentId);
+  }
+  function showRunOnScreen(runId) {
+    var run = runById(runId);
+    var saved = state.screenUi.get(runId);
+    if (saved && window.vadarodScreen) {
+      window.vadarodScreen.applyUi(saved.ui, saved.meta, true);
+    } else if (run && run.payment_id && window.vadarodScreen) {
+      window.vadarodScreen.showPayment(run.payment_id, "Открываю платёж");
+    } else if (run && window.vadarodScreen) {
+      var source = run.steps.slice().reverse().map(function (step) { return step.source; }).find(Boolean);
+      if (source) window.vadarodScreen.openSource(source.kind, source.id);
+      else window.vadarodScreen.showOverview();
+    } else {
+      toast("Для этого запуска экран уже недоступен.");
+      return;
+    }
+    if (window.innerWidth <= 900) closeChat();
+  }
+  async function stopRun(runId) {
+    var run = runById(runId) || currentActiveRun();
+    if (!run || state.stoppingRuns[run.id]) return false;
+    if (!["queued", "running", "waiting_input", "waiting_confirmation"].includes(run.status)) return false;
+    if (state.mode !== "http") {
+      run.status = "cancelled";
+      run.question = null;
+      run.steps = (run.steps || []).map(function (step) {
+        return step.status === "running" ? Object.assign({}, step, { status: "cancelled" }) : step;
+      });
+      state.activity = run.payment_id ? "Агент остановлен. Черновик сохранён." : "Агент остановлен.";
+      if (window.vadarodScreen) window.vadarodScreen.stopFollowing(run.id);
+      saveLocal();
+      render();
+      return true;
+    }
+    state.stoppingRuns[run.id] = true;
+    state.chatError = "";
+    renderChat();
+    var key = state.stopKeys[run.id] || uuid();
+    state.stopKeys[run.id] = key;
+    try {
+      var stopped = await request("/runs/" + encodeURIComponent(run.id) + "/cancel", {
+        method: "POST",
+        idempotency: key,
+        body: "{}",
+      });
+      upsertRun(stopped);
+      delete state.stopKeys[run.id];
+      state.activity = stopped.payment_id ? "Агент остановлен. Черновик сохранён для решения." : "Агент остановлен.";
+      if (window.vadarodScreen) window.vadarodScreen.stopFollowing(run.id);
+      toast(state.activity);
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    } finally {
+      delete state.stoppingRuns[run.id];
+      renderChat();
+    }
+  }
   function action(name, el) {
     if (name === "new-chat") { newChat(); return; }
     if (name === "more-chats") { loadMoreChats(); return; }
@@ -1572,26 +1710,25 @@
       root.querySelector(state.preferencesOpen ? '[data-action="close-preferences"]' : '[data-action="preferences"]')?.focus(); return;
     }
     if (name === "close-preferences") { state.preferencesOpen = false; render(); root.querySelector('[data-action="preferences"]')?.focus(); return; }
+    if (name === "toggle-follow") {
+      updatePreference("follow_agent", !agentFollowEnabled());
+      return;
+    }
+    if (name === "stop-run") { stopRun(el.dataset.run); return; }
+    if (name === "show-screen") { showRunOnScreen(el.dataset.run); return; }
+    if (name === "open-payment-screen") {
+      if (window.vadarodScreen) {
+        window.vadarodScreen.showPayment(el.dataset.payment, "Открываю предпросмотр платежа");
+        if (window.innerWidth <= 900) closeChat();
+      }
+      return;
+    }
     if (name === "close-chat") { closeChat(); return; }
     if (name === "logout") { logout(); return; }
     if (name === "stop-edit") { state.composerReplaceRunId = null; saveDraft(""); render(); return; }
     if (name === "refresh-payment") { refreshPayment(el.dataset.payment); return; }
-    if (name === "edit-payment") {
-      var pay = state.payments[el.dataset.payment];
-      if (!pay) return;
-      state.view = null;
-      state.composerReplaceRunId = pay.run_id;
-      saveDraft("Измени платёж для " + pay.recipient_name + ": ");
-      render();
-      document.getElementById("composer-text").focus();
-      return;
-    }
-    if (name === "explain-payment") {
-      state.view = null;
-      render();
-      sendMessage("Почему такой расчёт?", null, null, el.dataset.payment);
-      return;
-    }
+    if (name === "edit-payment") { startPaymentEdit(el.dataset.payment); return; }
+    if (name === "explain-payment") { explainPayment(el.dataset.payment); return; }
     if (name === "repeat-transaction") {
       var transactionId = state.view.id;
       state.view = null;
@@ -1683,6 +1820,9 @@
     state.stepActions.clear();
     state.pendingMessages = {};
     state.decisionKeys = {};
+    state.stoppingRuns = {};
+    state.stopKeys = {};
+    state.screenUi.clear();
     state.answerAttempt = null;
     state.pendingText = "";
     state.voiceError = "";
@@ -1700,6 +1840,7 @@
     state.activity = "";
     state.chatError = "";
     state.preferencesOpen = false;
+    if (window.vadarodScreen) window.vadarodScreen.reset();
   }
   async function logout() {
     try { if (state.mode === "http") await request("/session", { method: "DELETE" }); }
@@ -1722,29 +1863,18 @@
     if (!root) return;
     cancelVoice();
     root.classList.remove("open");
-    (state.inertBackground || []).forEach(function (element) { element.inert = false; });
-    state.inertBackground = [];
+    document.body.classList.remove("agent-open");
     if (state.openTrigger && state.openTrigger.isConnected) state.openTrigger.focus();
   }
   window.addEventListener("keydown", function (event) {
     if (!root || !root.classList.contains("open") || root.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
+      if (window.innerWidth > 900 && !root.contains(document.activeElement)) return;
       var menu = root.querySelector(".agent-chat-menu[open]");
       if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
       else if (state.preferencesOpen) action("close-preferences");
       else if (state.historyOpen) action("toggle-history");
       else closeChat();
-    }
-    if (event.key === "Tab") {
-      var controls = Array.from(root.querySelectorAll('button:not(:disabled), textarea, input:not([type="hidden"]), select, summary, a[href]'))
-        .filter(function (control) { return control.getClientRects().length > 0; });
-      var first = controls[0], last = controls[controls.length - 1];
-      if (!first) return;
-      if (!root.contains(document.activeElement) || (event.shiftKey && document.activeElement === first) ||
-          (!event.shiftKey && document.activeElement === last)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      }
     }
   });
   window.addEventListener("storage", function (event) {
@@ -1788,6 +1918,7 @@
     saveLocal();
   }
   function mockRun(run, text, attachments, contextSource, explainPaymentId, replaceRunId) {
+    if (run.status === "cancelled") return;
     run.status = "running"; emit("run.updated", run.id, { run: run });
     var lower = String(text || "").toLowerCase();
     if (explainPaymentId) {
@@ -1809,6 +1940,7 @@
     if (/вектор/.test(lower) && !contextSource) {
       mockStep(run, "Ищу контрагентов по справочнику", "step_party", "started");
       setTimeout(function () {
+        if (run.status === "cancelled") return;
         mockStep(run, "Найдено два совпадения", "step_party", "finished");
         var q = { id: "question_vector_" + run.id, text: "Какому контрагенту «Вектор» подготовить платёж?", allow_text: true, options: [
           { id: "party_vector_a", label: "ЧУП «Вектор»", detail: "УНП 190000002 · счёт заканчивается на 4231" },
@@ -1822,6 +1954,7 @@
     if (/покажи счета|мои счета|счета\??/.test(lower)) {
       mockStep(run, "Читаю счета демосессии", "step_accounts", "started");
       setTimeout(function () {
+        if (run.status === "cancelled") return;
         mockStep(run, "Счета получены", "step_accounts", "finished");
         mockAssistant(run, "Доступно 19 830 BYN на основном счёте и 200 BYN на резервном.", [{ id: "card_accounts_" + run.id, type: "accounts", data: { items: state.accounts } }], state.accounts.map(function (a) { return { kind: "account", id: a.id, label: a.name + " · " + a.last_four }; }));
         run.status = "completed"; emit("run.updated", run.id, { run: run });
@@ -1830,6 +1963,7 @@
     if (/альф|последн|повтори|повтор/.test(lower) || (contextSource && contextSource.kind === "transaction")) {
       mockStep(run, "Ищу последний исполненный платёж", "step_lookup", "started");
       setTimeout(function () {
+        if (run.status === "cancelled") return;
         var t = state.transactions.find(function (x) { return x.id === (contextSource && contextSource.id) || x.id === "tx_alpha_last"; });
         mockStep(run, "Найден платёж ООО «Альфа»", "step_lookup", "finished");
         if (!/повтор|перевед|оплати|подготов/.test(lower)) {
@@ -1844,12 +1978,15 @@
         }
         var requested = run.intent_amount_minor || 84050;
         var paymentPurpose = requested === 84050 ? "Оплата материалов" : "Повтор платежа по поручению пользователя";
-        setTimeout(function () { mockCreatePreview(run, "party_alpha", requested, paymentPurpose, t); }, 260);
+        setTimeout(function () {
+          if (run.status !== "cancelled") mockCreatePreview(run, "party_alpha", requested, paymentPurpose, t);
+        }, 260);
       }, 320); return;
     }
     if (/резерв/.test(lower)) {
       mockStep(run, "Проверяю остаток резервного счёта", "step_balance", "started");
       setTimeout(function () {
+        if (run.status === "cancelled") return;
         mockStep(run, "Проверка доступного остатка завершена", "step_balance", "finished");
         run.status = "failed"; run.error = { code: "insufficient_funds", message: "На резервном счёте доступно 200 BYN. Для платежа 250 BYN не хватает 50 BYN. Платёж не подготовлен и банк не вызывался.", recovery: "change_input" };
         emit("run.updated", run.id, { run: run });
@@ -1859,6 +1996,7 @@
     if (/хватит|прогноз|до конца|аренд/.test(lower)) {
       mockStep(run, "Считаю остаток и известные обязательства", "step_forecast", "started");
       setTimeout(function () {
+        if (run.status === "cancelled") return;
         var f = makeForecast(0);
         mockStep(run, "Прогноз рассчитан из известных записей", "step_forecast", "finished");
         mockAssistant(run, "Прогноз после аренды на 20 декабря: " + rub(f.closing_minor) + ". Незапланированные поступления не учтены.", [{ id: "card_forecast_" + run.id, type: "forecast", data: f }], f.sources);
@@ -1878,6 +2016,7 @@
     }
     mockStep(run, "Читаю данные для ответа", "step_read", "started");
     setTimeout(function () {
+      if (run.status === "cancelled") return;
       mockStep(run, "Проверенных данных недостаточно для банковского действия", "step_read", "finished");
       mockAssistant(run, "Я могу показать счета и движения, найти исполненный платёж, рассчитать остаток по известным обязательствам или подготовить предпросмотр. Для перевода уточните получателя и сумму; реквизиты не буду угадывать.", [], []);
       run.status = "completed"; emit("run.updated", run.id, { run: run });
@@ -1911,6 +2050,7 @@
     };
   }
   function mockCreatePreview(run, partyId, amount, purpose, sourceTx) {
+    if (run.status === "cancelled") return;
     var accountId = /резерв/.test(String(state.messages.filter(function (m) { return m.run_id === run.id; }).map(function (m) { return m.text; }))) ? "acc_reserve" : "acc_main";
     var account = state.accounts.find(function (a) { return a.id === accountId; }) || state.accounts[0];
     if (!account || amount <= 0) {
@@ -1944,6 +2084,7 @@
   function mockAnswer(runId, questionId, optionId, text) {
     var run = runById(runId);
     if (!run || !run.question || run.question.id !== questionId) { toast("Вопрос уже закрыт. Обновите диалог."); return; }
+    if (run.status === "cancelled") { toast("Запуск уже остановлен."); return; }
     if (run.question.options.length && optionId) {
       var selected = run.question.options.find(function (x) { return x.id === optionId; });
       if (!selected) { toast("Выбор не распознан."); return; }
@@ -2002,4 +2143,20 @@
       }, 2400);
     }, 600);
   }
+  window.vadarodAgent = {
+    decidePayment: decidePayment,
+    stopRun: stopRun,
+    followAgentEnabled: agentFollowEnabled,
+    canStopRun: function () { return !!currentActiveRun(); },
+    getActiveRun: currentActiveRun,
+    editPayment: function (paymentId) {
+      window.openAgentChat();
+      startPaymentEdit(paymentId);
+    },
+    explainPayment: function (paymentId) {
+      window.openAgentChat();
+      explainPayment(paymentId);
+    },
+    openChat: function () { window.openAgentChat(); },
+  };
 })();

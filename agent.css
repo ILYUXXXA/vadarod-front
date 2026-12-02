@@ -532,3 +532,251 @@
   background: var(--canvas);
   border-radius: 8px;
 }
+
+/* Docked copilot layout */
+#agent-root {
+  inset: 58px 0 0 auto;
+  width: min(430px, 100vw);
+  height: calc(100dvh - 58px);
+  min-height: 0;
+  display: none;
+  justify-content: flex-end;
+  background: transparent;
+  pointer-events: none;
+}
+
+#agent-root.open {
+  display: flex;
+}
+
+#agent-root.open ~ .float-chat,
+body.agent-open .float-chat {
+  display: none;
+}
+
+#agent-root .agent-chat-shell {
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  background: #fff;
+}
+
+#agent-root > .login-wrap {
+  pointer-events: auto;
+}
+
+#agent-root .chat-panel {
+  height: 100%;
+  min-height: 0;
+}
+
+#agent-root .agent-workspace {
+  position: relative;
+  display: block;
+  min-height: 0;
+}
+
+#agent-root .agent-history {
+  display: none;
+  position: absolute;
+  z-index: 6;
+  inset: 0 auto 0 0;
+  width: min(270px, 86%);
+  box-shadow: 7px 0 28px #16251f26;
+}
+
+#agent-root .agent-history.visible {
+  display: flex;
+}
+
+#agent-root .chat-head [data-action="toggle-history"] {
+  display: inline-grid;
+}
+
+#agent-root .chat-head {
+  min-height: 58px;
+  padding: 8px 9px;
+}
+
+#agent-root .agent-title h2 {
+  font-size: 14px;
+}
+
+#agent-root .agent-title small {
+  font-size: 11px;
+}
+
+#agent-root .agent-icon-button,
+#agent-root .agent-chat-menu summary,
+#agent-root .agent-send {
+  width: 40px;
+  height: 40px;
+}
+
+#agent-root .agent-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+#agent-root .agent-conversation {
+  height: 100%;
+}
+
+#agent-root .agent-control-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 48px;
+  flex: none;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  background: #f8fbf9;
+}
+
+#agent-root .agent-live-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 4px #138b6914;
+}
+
+#agent-root .agent-control-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+#agent-root .agent-control-copy b,
+#agent-root .agent-control-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#agent-root .agent-control-copy b {
+  color: #31433c;
+  font-size: 11px;
+}
+
+#agent-root .agent-control-copy small {
+  margin-top: 1px;
+  color: #76847e;
+  font-size: 9px;
+}
+
+#agent-root .agent-control-button,
+#agent-root .agent-follow-button,
+#agent-root .agent-stop-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  flex: none;
+  border: 1px solid #d7e3de;
+  border-radius: 8px;
+  background: #fff;
+  color: #3f544b;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+#agent-root .agent-control-button {
+  padding: 6px 8px;
+}
+
+#agent-root .agent-follow-button {
+  width: 34px;
+  padding: 0;
+}
+
+#agent-root .agent-stop-button {
+  gap: 4px;
+  padding: 6px 8px;
+  border-color: #edd1d1;
+  background: #fff8f8;
+  color: #9c3733;
+}
+
+#agent-root .agent-stop-button .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+#agent-root .agent-stopped-note {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #f2f4f3;
+  color: #596660;
+  font-size: 12px;
+}
+
+#agent-root .agent-run-result + .agent-explain,
+#agent-root .agent-run + .agent-explain {
+  width: fit-content;
+}
+
+#agent-root .agent-live-wrap,
+#agent-root .agent-bank-title {
+  max-width: none;
+}
+
+@media (max-width: 900px) {
+  #agent-root {
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    background: transparent;
+  }
+
+  #agent-root .agent-chat-shell {
+    border: 0;
+    box-shadow: none;
+  }
+
+  #agent-root > .login-wrap {
+    width: 100%;
+    height: 100dvh;
+  }
+
+  body.agent-open #screen-agent-bar {
+    display: none;
+  }
+
+  #agent-root .agent-control-strip {
+    min-height: 52px;
+    padding: 7px 10px;
+  }
+
+  #agent-root .agent-stop-button span {
+    display: inline;
+  }
+}
+
+@media (max-width: 430px) {
+  #agent-root .agent-control-copy small {
+    display: none;
+  }
+
+  #agent-root .agent-control-button {
+    padding-inline: 7px;
+  }
+
+  #agent-root .agent-stop-button span {
+    display: none;
+  }
+
+  #agent-root .agent-stop-button {
+    width: 34px;
+    padding: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agent-root .agent-control-strip,
+  #agent-root .agent-history {
+    transition: none;
+  }
+}

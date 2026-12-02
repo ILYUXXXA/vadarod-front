@@ -20,7 +20,14 @@ const MIME = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2"
 };
-const APP_FILES = new Set(["/index.html", "/agent.js", "/agent.css", "/assets/vendor/marked.umd.js"]);
+const APP_FILES = new Set([
+  "/index.html",
+  "/agent.js",
+  "/agent.css",
+  "/screen.js",
+  "/screen.css",
+  "/assets/vendor/marked.umd.js"
+]);
 
 function send(res, status, message) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
