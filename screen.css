@@ -6,6 +6,34 @@ body.agent-open {
   padding-right: var(--copilot-width);
 }
 
+.bank-refresh {
+  margin-left: auto;
+}
+
+.bank-read-error {
+  margin: 12px 0;
+  padding: 10px 14px;
+}
+
+.live-bank-filters {
+  flex-wrap: wrap;
+  align-items: end;
+}
+
+.live-bank-filters input,
+.live-bank-filters select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.live-statement .statement-result {
+  margin-top: 20px;
+}
+
+.live-statement-more {
+  margin: 14px;
+}
+
 #screen-agent-bar {
   position: fixed;
   z-index: 70;

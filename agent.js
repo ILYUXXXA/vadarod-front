@@ -41,14 +41,21 @@
   };
   var root = null;
   var initialized = false;
+  function initialize() {
+    if (initialized) return;
+    initialized = true;
+    root = document.createElement("div");
+    root.id = "agent-root";
+    document.body.appendChild(root);
+    checkSession();
+  }
   window.openAgentChat = function () {
-    root = document.getElementById("agent-root");
-    if (!root) { root = document.createElement("div"); root.id = "agent-root"; document.body.appendChild(root); }
+    initialize();
     state.openTrigger = document.activeElement;
     document.body.classList.add("agent-open");
     root.classList.add("open");
-    if (!initialized) { initialized = true; render(); checkSession(); }
-    else { render(); (root.querySelector("#composer-text") || root.querySelector("input"))?.focus(); }
+    render();
+    (root.querySelector("#composer-text") || root.querySelector("input"))?.focus();
   };
   var prefLabels = {
     tone: { professional: "Профессиональный", neutral: "Обычный", friendly: "Дружеский" },
@@ -182,6 +189,7 @@
     state.mockSeqs = d.seq || {};
     restoreDraft(state.activeChatId);
     saveLocal();
+    window.vadarodBank?.refresh();
     render();
   }
   async function request(path, options) {
@@ -488,7 +496,13 @@
       }
     }
     if (packet.type === "run.updated") upsertRun(d.run);
-    if (packet.type === "payment.updated") upsertPayment(d.payment);
+    if (packet.type === "payment.updated" && d.payment) {
+      var previousPayment = state.payments[d.payment.id];
+      upsertPayment(d.payment);
+      if (!previousPayment || d.payment.revision > previousPayment.revision) {
+        window.vadarodScreen?.paymentChanged(d.payment);
+      }
+    }
     if (packet.type === "card.added") {
       var owner = messageById(d.message_id);
       if (owner && !owner.cards.some(function (card) { return card.id === d.card.id; })) owner.cards.push(d.card);
@@ -2172,6 +2186,8 @@
     }, 600);
   }
   window.vadarodAgent = {
+    initialize: initialize,
+    usesMockData: function () { return state.mode === "mock"; },
     decidePayment: decidePayment,
     refreshPayment: refreshPayment,
     cachePayment: upsertPayment,

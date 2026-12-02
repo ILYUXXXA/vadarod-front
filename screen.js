@@ -9,6 +9,7 @@
     kind: "local",
     accountId: null,
     statement: null,
+    manualStatement: null,
     payment: null,
     lastUi: null,
     pending: [],
@@ -105,11 +106,6 @@
     return state.accounts.find(function (item) { return item.id === id; }) || null;
   }
 
-  function accountLabel(item) {
-    if (!item) return "Счёт";
-    return item.name + " · ••" + item.last_four;
-  }
-
   function pageShell(title, subtitle, body, activePage) {
     var app = document.getElementById("app");
     if (!app) return;
@@ -148,133 +144,112 @@
     state.retry = retry || null;
   }
 
-  function showOverview(options) {
+  async function refreshAccounts() {
+    var session = state.session;
+    if (!session) return;
+    var requestId = state.accountRequest = (state.accountRequest || 0) + 1;
+    try {
+      var snapshot = await request("/accounts");
+      if (state.session !== session || requestId !== state.accountRequest) return;
+      state.accounts = snapshot.items || [];
+      state.accountError = "";
+    } catch (error) {
+      if (state.session !== session || requestId !== state.accountRequest) return;
+      state.accountError = readableError(error);
+    }
+    if (state.kind === "overview") {
+      var highlighted = state.focusTarget?.dataset.screenTarget;
+      window.vadarodBank.refresh();
+      if (highlighted) focusTarget('[data-screen-target="' + cssEscape(highlighted) + '"]');
+    }
+  }
+
+  async function showOverview(options) {
     options = options || {};
     if (!state.session) return false;
-    startNavigation();
+    var navigation = startNavigation();
     state.kind = "overview";
-    var total = state.accounts.reduce(function (sum, item) {
-      return sum + Number(item.available_minor || 0);
-    }, 0);
-    var cards = state.accounts.map(function (item) {
-      return '<article class="screen-account-row" data-screen-target="account:' + escapeHtml(item.id) + '">' +
-        '<span class="screen-currency">' + escapeHtml(item.currency) + '</span><div>' +
-        '<b>' + escapeHtml(accountLabel(item)) + '</b><small>Доступно сейчас</small></div>' +
-        '<strong>' + money(item.available_minor) + '</strong>' +
-        '<button class="secondary" type="button" data-screen-statement="' + escapeHtml(item.id) + '">Выписка</button></article>';
-    }).join("");
-    var body =
-      '<div class="agent-live-heading"><div><span class="screen-kicker">Демосессия ИП</span>' +
-      '<h1>' + escapeHtml(state.session.client && state.session.client.name || "Рабочее пространство") + '</h1>' +
-      '<p>Бизнес-дата ' + day(state.session.business_date) + ' · данные загружены из банковского API</p></div>' +
-      '<button class="primary" type="button" data-screen-action="chat">Спросить агента</button></div>' +
-      '<section class="screen-balance-hero" data-screen-target="overview"><small>Всего доступно</small>' +
-      '<strong>' + money(total) + '</strong><span>По ' + state.accounts.length + ' открытым счетам</span></section>' +
-      '<section class="card screen-accounts"><div class="screen-section-head"><div><h2>Счета</h2>' +
-      '<p>Остатки доступны для платежей прямо сейчас</p></div><span class="screen-data-time">Обновлено ' + moment(new Date().toISOString()) + '</span></div>' +
-      (cards || '<div class="screen-empty">Счета не найдены.</div>') + '</section>' +
-      '<section class="screen-agent-note"><b>Агент работает рядом</b><p>Спросите о платеже, операции или остатке. Перед изменениями он откроет нужный экран и остановится для подтверждения.</p></section>';
-    pageShell("Деньги и события", "", body, "home");
-    if (options.focus) {
-      return focusTarget('[data-screen-target="overview"]', options.label || "Показываю счета");
+    window.vadarodBank.renderPage("home");
+    if (options.refresh !== false) await refreshAccounts();
+    if (options.focus && navigation === state.navigation) {
+      var target = options.accountId ? "account:" + options.accountId : "overview";
+      return focusTarget('[data-screen-target="' + cssEscape(target) + '"]', options.label || "Показываю счета");
     }
-    return Promise.resolve();
+    return true;
   }
 
   function statementFilters(action) {
+    var currentDay = new Intl.DateTimeFormat("sv-SE", {
+      year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/Minsk",
+    }).format(new Date());
     return {
       from: action.from || shiftDay(today(), -90),
-      to: action.to || shiftDay(today(), 1),
+      to: action.to || shiftDay(currentDay > today() ? currentDay : today(), 1),
       direction: action.direction || "",
       counterpartyId: action.counterparty_id || null,
+    };
+  }
+
+  function statementAction(data) {
+    return {
+      account_id: data.accountId,
+      from: data.filters.from,
+      to: data.filters.to,
+      direction: data.filters.direction,
+      counterparty_id: data.filters.counterpartyId,
     };
   }
 
   async function showStatement(action, label, options) {
     options = options || {};
     if (!state.session) return false;
-    var accountId = action.account_id || state.accountId || (state.accounts[0] && state.accounts[0].id);
-    if (!accountId) {
-      errorScreen("Выписка", "В демосессии нет доступного счёта.", function () { return syncSession(); });
-      return false;
-    }
+    var accountId = action.account_id || state.accountId || state.accounts[0]?.id;
     var filters = statementFilters(action);
+    var previous = options.append ? state.statement : null;
     var navigation = startNavigation();
-    if (!options.automatic) loadingScreen("Выписка", "Открываю операции по счёту");
+    state.kind = "statement";
+    var data = {
+      accountId: accountId,
+      filters: filters,
+      through: shiftDay(filters.to, -1),
+      items: previous?.items || [],
+      nextCursor: null,
+      loading: true,
+    };
+    state.statement = data;
+    if (!options.automatic || window.vadarodBank.currentPage() === "statement") {
+      window.vadarodBank.renderPage("statement");
+    }
     try {
-      var params = new URLSearchParams({
-        from: filters.from,
-        to: filters.to,
-        limit: "100",
-      });
+      if (!accountId) throw new Error("В демосессии нет доступного счёта.");
+      var params = new URLSearchParams({ from: filters.from, to: filters.to, limit: "100" });
       if (filters.direction) params.set("direction", filters.direction);
       if (filters.counterpartyId) params.set("counterparty_id", filters.counterpartyId);
+      if (previous?.nextCursor) params.set("cursor", previous.nextCursor);
       var result = await request("/accounts/" + encodeURIComponent(accountId) + "/transactions?" + params, state.navigationRequest.signal);
       if (navigation !== state.navigation) return false;
       state.accountId = accountId;
-      state.statement = {
-        accountId: accountId,
-        filters: filters,
-        items: result.items || [],
-        nextCursor: result.next_cursor || null,
-        pinned: options.pinned || null,
-      };
-      state.kind = "statement";
-      renderStatement();
-      if (options.transactionId) {
-        return focusTarget(
-          '[data-screen-target="transaction:' + cssEscape(options.transactionId) + '"]',
-          label || "Нашёл последний платёж"
-        );
+      data.items = data.items.concat(result.items || []);
+      if (options.pinned && !data.items.some(function (item) { return item.id === options.pinned.id; })) {
+        data.items.unshift(options.pinned);
       }
-      return focusTarget('[data-screen-target="statement-table"]', label || "Открываю выписку");
+      data.nextCursor = result.next_cursor || null;
+      data.loading = false;
+      window.vadarodBank.renderPage("statement");
+      if (options.focus === false) return true;
+      var target = options.transactionId ? "transaction:" + options.transactionId : "statement-table";
+      return focusTarget('[data-screen-target="' + cssEscape(target) + '"]', label);
     } catch (error) {
       if (navigation !== state.navigation) return false;
-      errorScreen("Выписка", readableError(error), function () {
+      data.loading = false;
+      data.error = error.status || error instanceof TypeError ? readableError(error) : error.message;
+      state.retry = function () {
+        if (previous) state.statement = previous;
         return showStatement(action, label, Object.assign({}, options, { automatic: false }));
-      });
+      };
+      window.vadarodBank.renderPage("statement");
       return false;
     }
-  }
-
-  function renderStatement() {
-    var data = state.statement;
-    if (!data) return;
-    var currentAccount = account(data.accountId);
-    var filters = data.filters;
-    var items = data.items.slice();
-    if (data.pinned && !items.some(function (item) { return item.id === data.pinned.id; })) {
-      items.unshift(data.pinned);
-    }
-    var range = day(filters.from) + " — " + day(shiftDay(filters.to, -1));
-    var criteria = [
-      accountLabel(currentAccount),
-      range,
-      filters.direction === "debit" ? "Расходы" :
-        filters.direction === "credit" ? "Поступления" : "Все операции",
-    ];
-    var rows = items.length ? items.map(function (item) {
-      var debit = item.direction === "debit";
-      return '<tr class="screen-transaction-row" data-screen-target="transaction:' + escapeHtml(item.id) + '" data-screen-transaction="' + escapeHtml(item.id) + '">' +
-        '<td><b>' + day(item.booked_at) + '</b><small>' + moment(item.booked_at) + '</small></td>' +
-        '<td><button class="screen-transaction-link" type="button">' + escapeHtml(item.counterparty_name || "Операция") + '</button><small>' + escapeHtml(item.purpose || "") + '</small></td>' +
-        '<td class="' + (debit ? "screen-debit" : "screen-credit") + '"><b>' + (debit ? "−" : "+") + money(item.amount_minor) + '</b>' +
-        '<small>' + (debit ? "Списание" : "Поступление") + '</small></td>' +
-        '<td><span class="screen-status success">Исполнено</span></td></tr>';
-    }).join("") :
-      '<tr><td colspan="4"><div class="screen-empty"><b>Операции не найдены</b><p>Для выбранных счёта, периода и получателя данных нет.</p>' +
-      '<button class="secondary" type="button" data-screen-action="statement-reset">Изменить период</button></div></td></tr>';
-    var body =
-      '<div class="agent-live-heading"><div><span class="screen-kicker">Выписка</span><h1>' + escapeHtml(accountLabel(currentAccount)) + '</h1>' +
-      '<p>' + escapeHtml(criteria.join(" · ")) + '</p></div><button class="secondary" type="button" data-screen-action="chat">Спросить агента</button></div>' +
-      '<section class="card screen-filter-summary"><span>Период <b>' + escapeHtml(range) + '</b></span>' +
-      '<span>Направление <b>' + escapeHtml(criteria[2]) + '</b></span>' +
-      '<span>Найдено <b>' + items.length + '</b></span>' +
-      '<button class="secondary" type="button" data-screen-action="statement-reset">Изменить</button></section>' +
-      '<section class="card screen-statement-card" data-screen-target="statement-table">' +
-      '<div class="screen-table-wrap"><table class="screen-statement-table"><thead><tr><th>Дата</th><th>Операция</th><th>Сумма</th><th>Статус</th></tr></thead>' +
-      '<tbody>' + rows + '</tbody></table></div></section>';
-    pageShell("Выписка", "", body, "statement");
   }
 
   async function showTransaction(action, label, automatic) {
@@ -413,10 +388,31 @@
   }
 
   function bindScreenActions() {
+    var form = document.querySelector("[data-live-statement-form]");
+    if (form) form.onsubmit = function (event) {
+      event.preventDefault();
+      var values = new FormData(form);
+      var from = values.get("from");
+      var through = values.get("through");
+      if (from > through) {
+        var field = form.elements.through;
+        field.setCustomValidity("Дата окончания должна быть не раньше начала периода.");
+        field.reportValidity();
+        field.setCustomValidity("");
+        return;
+      }
+      pauseFollowing("Фильтры изменены вручную");
+      state.manualStatement = {
+        account_id: values.get("account_id"), from: from, to: shiftDay(through, 1),
+        direction: values.get("direction"),
+        counterparty_id: values.has("keep_counterparty") ? state.statement.filters.counterpartyId : null,
+      };
+      showStatement(state.manualStatement, "", { focus: false });
+    };
     document.querySelectorAll("[data-screen-statement]").forEach(function (button) {
       button.onclick = function () {
         pauseFollowing("Выписка открыта вручную");
-        showStatement({ account_id: button.dataset.screenStatement }, "Открываю выписку");
+        showStatement({ account_id: button.dataset.screenStatement }, "", { focus: false });
       };
     });
     document.querySelectorAll("[data-screen-transaction]").forEach(function (row) {
@@ -437,7 +433,20 @@
           state.retry();
         } else if (action === "statement-reset") {
           pauseFollowing("Фильтры изменены вручную");
-          showStatement({ account_id: state.accountId || (state.accounts[0] && state.accounts[0].id) }, "Выписка обновлена");
+          state.manualStatement = null;
+          showStatement({}, "", { focus: false });
+        } else if (action === "refresh-accounts") {
+          refreshAccounts();
+        } else if (action === "statement-more" && state.statement?.nextCursor) {
+          pauseFollowing("Выписка открыта вручную");
+          showStatement(statementAction(state.statement), "", { append: true, focus: false });
+        } else if (action === "statement-export") {
+          var data = state.statement;
+          window.vadarodBank.csv("vypiska.csv", [["Дата", "Счёт", "Операция", "Контрагент", "Сумма", "Валюта"],
+            ...data.items.map(function (item) {
+              return [moment(item.booked_at), account(data.accountId)?.name, item.purpose, item.counterparty_name,
+                (item.direction === "debit" ? -1 : 1) * minor(item.amount_minor), item.currency];
+            })]);
         }
       };
     });
@@ -490,6 +499,15 @@
         errorScreen("Предпросмотр платежа", readableError(error), function () { return showPayment(paymentId); });
       }
       return null;
+    }
+  }
+
+  function paymentChanged(payment) {
+    if (state.kind === "overview") refreshAccounts();
+    if (payment.status !== "executed" || state.kind !== "statement" || window.vadarodBank.currentPage() !== "statement") return;
+    var data = state.statement;
+    if (data?.accountId === payment.account_id) {
+      showStatement(statementAction(data), "", { focus: false, automatic: true });
     }
   }
 
@@ -627,7 +645,7 @@
   }
 
   function applyUi(ui, meta, force) {
-    if (!state.session || !ui || !["open_statement", "highlight_transaction", "show_payment"].includes(ui.action)) return;
+    if (!state.session || !ui || !["show_accounts", "open_statement", "highlight_transaction", "show_payment"].includes(ui.action)) return;
     meta = meta || {};
     if (!force) {
       if (state.stopped) return;
@@ -659,6 +677,9 @@
 
   async function handleUi(ui, meta, automatic) {
     var label = meta.label || actionLabel(ui.action);
+    if (ui.action === "show_accounts") {
+      return showOverview({ focus: true, accountId: ui.account_id, label: label });
+    }
     if (ui.action === "open_statement") {
       return showStatement(ui, label, { automatic: automatic });
     }
@@ -673,6 +694,7 @@
 
   function actionLabel(action) {
     return {
+      show_accounts: "Показываю счета",
       open_statement: "Открываю выписку",
       highlight_transaction: "Выделяю найденную операцию",
       show_payment: "Проверяю платёж",
@@ -759,23 +781,40 @@
 
   async function syncSession(session, accounts) {
     state.session = session;
-    state.accounts = accounts && accounts.length ? accounts : (await request("/accounts")).items || [];
-    state.accountId = state.accountId || (state.accounts[0] && state.accounts[0].id) || null;
-    state.kind = "overview";
+    state.accounts = accounts || [];
+    state.accountId = state.accounts[0]?.id || null;
+    state.accountError = "";
     state.stopped = false;
     updateBar("Данные демосессии загружены");
-    return showOverview();
+    var current = window.vadarodBank.currentPage();
+    if (current === "home") return showOverview({ refresh: false });
+    if (current === "statement") return showStatement({}, "", { focus: false });
   }
 
   function reset() {
-    switchChat();
+    var showHome = state.kind === "payment";
     startNavigation();
     state.session = null;
     state.accounts = [];
     state.accountId = null;
     state.statement = null;
+    state.manualStatement = null;
     state.payment = null;
-    if (state.bar) state.bar.hidden = true;
+    state.kind = "local";
+    switchChat();
+    if (showHome) window.vadarodBank.renderPage("home");
+    else window.vadarodBank.refresh();
+  }
+
+  function navigateBankPage(page) {
+    if (!state.session || !["home", "statement"].includes(page)) return false;
+    pauseFollowing("Открыт другой раздел");
+    if (page === "home") showOverview();
+    else {
+      var filters = state.manualStatement?.account_id === state.accountId ? state.manualStatement : {};
+      showStatement(filters, "", { focus: false });
+    }
+    return true;
   }
 
   function switchChat() {
@@ -790,6 +829,18 @@
     applyUi: applyUi,
     notifyRun: notifyRun,
     updatePayment: updatePayment,
+    paymentChanged: paymentChanged,
+    bankView: function () {
+      if (!state.session) return null;
+      return {
+        session: state.session,
+        accounts: state.accounts,
+        accountError: state.accountError,
+        statement: state.statement,
+      };
+    },
+    bindBankActions: bindScreenActions,
+    navigateBankPage: navigateBankPage,
     syncSession: syncSession,
     followPreferenceChanged: followPreferenceChanged,
     stopFollowing: stopFollowing,
@@ -823,4 +874,6 @@
     pauseFollowing: pauseFollowing,
     resumeFollowing: resumeFollowing,
   };
+  bindScreenActions();
+  window.vadarodAgent?.initialize();
 }());
