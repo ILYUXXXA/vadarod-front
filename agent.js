@@ -1127,9 +1127,11 @@
     if (!retryKey && !replaceRunId) replaceRunId = state.composerReplaceRunId;
     var openPaymentRun = pendingPaymentRun();
     if (!retryKey && openPaymentRun && !explainPaymentId && !explainRunId && !replaceRunId) {
+      var statusQuestion = state.mode === "http" && !contextSource && !state.file &&
+        /^(?:получилось(?:\s+ли)?|удалось(?:\s+ли)?|(?:прош[её]л|уш[её]л)(?:\s+ли)?\s+плат[её]ж|плат[её]ж\s+(?:уже\s+)?(?:прош[её]л|уш[её]л|исполнен|отправлен)|(?:какой\s+(?:сейчас\s+)?)?статус\s+(?:у\s+)?платежа)[?! .]*$/i.test(text);
       if (!contextSource && !state.file && /почему|откуда|объясни|покажи (?:расч[её]т|прогноз|источник)|получил[аи]? ли|сколько останется/.test(text.toLowerCase())) {
         explainPaymentId = openPaymentRun.payment_id;
-      } else {
+      } else if (!statusQuestion) {
         saveDraft(text);
         var input = document.getElementById("composer-text");
         if (input) input.value = text;
@@ -1659,10 +1661,10 @@
       run.steps = (run.steps || []).map(function (step) {
         return step.status === "running" ? Object.assign({}, step, { status: "cancelled" }) : step;
       });
-      state.activity = run.payment_id ? "Агент остановлен. Черновик сохранён." : "Агент остановлен.";
       if (window.vadarodScreen) window.vadarodScreen.stopFollowing(run.id);
       saveLocal();
       render();
+      toast(run.payment_id ? "Агент остановлен. Черновик сохранён." : "Агент остановлен.");
       return true;
     }
     state.stoppingRuns[run.id] = true;
@@ -1679,16 +1681,15 @@
       upsertRun(stopped);
       delete state.stopKeys[run.id];
       if (stopped.status !== "cancelled") {
-        state.activity = "Агент уже завершил действие.";
-        toast(state.activity);
+        toast("Агент уже завершил действие.");
         return false;
       }
       var payment = state.payments[stopped.payment_id];
-      state.activity = !payment ? "Агент остановлен." :
+      var notice = !payment ? "Агент остановлен." :
         payment.status === "pending_confirmation" ? "Агент остановлен. Черновик сохранён для решения." :
         "Агент остановлен. Статус платежа доступен отдельно.";
       if (window.vadarodScreen) window.vadarodScreen.stopFollowing(run.id);
-      toast(state.activity);
+      toast(notice);
       return true;
     } catch (error) {
       showError(error);
@@ -1802,6 +1803,7 @@
     if (state.decisions[id] || (decision === "confirm" && isUnknownPayment(id))) return;
     if (!p || p.version !== version || p.status !== "pending_confirmation") { toast("Это решение уже закрыто. Обновляю статус."); refreshPayment(id); return; }
     if (decision === "confirm" && new Date(p.expires_at).getTime() <= Date.now()) { refreshPayment(id); toast("Срок решения истёк. Подготовьте новый предпросмотр."); return; }
+    if (state.notice?.startsWith("Агент остановлен.")) state.notice = "";
     delete state.paymentErrors[id];
     state.decisions[id] = decision;
     renderChat();
