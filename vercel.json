@@ -10,10 +10,6 @@
       "use": "@vercel/static"
     },
     {
-      "src": "form-fill.mjs",
-      "use": "@vercel/static"
-    },
-    {
       "src": "agent.css",
       "use": "@vercel/static"
     },
