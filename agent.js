@@ -35,6 +35,8 @@
     questionBusy: false, sending: false, pendingText: "", composerReplaceRunId: null,
     file: null, attachmentMap: {}, recording: null, eventSource: null, lastSeq: 0, settingsBusy: false,
     activity: "", toastTimer: null, error: "", mockSeqs: {}, decisionKeys: {}, expiryTimers: {},
+    historyOpen: false, chatCursor: null, deletingChat: false, expandedRuns: new Map(),
+    drafts: {}, voiceError: "", paymentErrors: {}, unknownDecisions: {},
   };
   var root = null;
   var initialized = false;
@@ -42,9 +44,13 @@
     root = document.getElementById("agent-root");
     if (!root) { root = document.createElement("div"); root.id = "agent-root"; document.body.appendChild(root); root.addEventListener("click", function (e) { if (e.target === root) closeChat(); }); }
     state.openTrigger = document.activeElement;
+    state.inertBackground = Array.from(document.body.children).filter(function (element) {
+      return element !== root && !element.inert && !["SCRIPT", "STYLE"].includes(element.tagName);
+    });
+    state.inertBackground.forEach(function (element) { element.inert = true; });
     root.classList.add("open");
     if (!initialized) { initialized = true; render(); checkSession(); }
-    else render();
+    else { render(); (root.querySelector("#composer-text") || root.querySelector("input"))?.focus(); }
   };
   var prefLabels = {
     tone: { professional: "Профессиональный", neutral: "Обычный", friendly: "Дружеский" },
@@ -176,10 +182,7 @@
     state.view = null;
     if (!state.activeChatId && state.chats.length) state.activeChatId = state.chats[0].id;
     state.mockSeqs = d.seq || {};
-    if (!state.activeChatId) {
-      var initial = { id: "chat_" + uuid().slice(0, 8), title: "Новый диалог", updated_at: new Date().toISOString() };
-      state.chats.unshift(initial); state.activeChatId = initial.id;
-    }
+    restoreDraft(state.activeChatId);
     saveLocal();
     render();
   }
@@ -223,6 +226,7 @@
     document.getElementById("login-button").onclick = realLogin;
     document.getElementById("local-demo-button").onclick = function () { restoreDemo(readLocal() || seed()); };
     document.getElementById("demo-code").addEventListener("keydown", function (e) { if (e.key === "Enter") realLogin(); });
+    if (root.classList.contains("open")) document.getElementById("demo-code").focus();
   }
   async function realLogin() {
     var code = document.getElementById("demo-code").value.trim();
@@ -243,10 +247,11 @@
       var result = await Promise.all([request("/accounts"), request("/chats?limit=20")]);
       state.accounts = result[0].items || [];
       state.chats = result[1].items || [];
+      state.chatCursor = result[1].next_cursor;
       state.activeChatId = state.chats[0] && state.chats[0].id || null;
+      restoreDraft(state.activeChatId);
       state.accountId = state.accounts[0] && state.accounts[0].id;
-      if (!state.activeChatId) await createChatHttp();
-      await loadChatHttp(state.activeChatId);
+      if (state.activeChatId) await loadChatHttp(state.activeChatId);
       state.mode = "http";
       render();
     } catch (e) {
@@ -267,43 +272,128 @@
   function activeChat() {
     return state.chats.find(function (x) { return x.id === state.activeChatId; }) || null;
   }
-  async function createChatHttp() {
-    var chat = await request("/chats", { method: "POST", idempotency: uuid(), body: "{}" });
-    state.chats.unshift(chat); state.activeChatId = chat.id;
-    return chat;
+  function draftKey(id) { return "vadarod-draft:" + state.mode + ":" + (id || "new"); }
+  function saveDraft(text) {
+    state.pendingText = text;
+    var key = draftKey(state.activeChatId);
+    state.drafts[key] = text;
+    try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch (_) {}
+  }
+  function restoreDraft(id) {
+    var key = draftKey(id);
+    var text = state.drafts[key];
+    try { if (text === undefined) text = sessionStorage.getItem(key); } catch (_) {}
+    state.pendingText = text || "";
+  }
+  function refreshHistory() {
+    var history = document.getElementById("agent-history");
+    if (history) { history.innerHTML = renderHistory(); bindChat(); }
+  }
+  async function loadMoreChats() {
+    if (!state.chatCursor || state.loadingMoreChats) return;
+    state.loadingMoreChats = true;
+    try {
+      var page = await request("/chats?limit=20&cursor=" + encodeURIComponent(state.chatCursor));
+      page.items.forEach(function (item) {
+        if (!state.chats.some(function (chat) { return chat.id === item.id; })) state.chats.push(item);
+      });
+      state.chatCursor = page.next_cursor;
+      refreshHistory();
+    } catch (error) { showError(error); }
+    finally { state.loadingMoreChats = false; }
   }
   async function switchChat(id) {
-    if (!id || id === state.activeChatId) return;
-    if (state.recording) { toast("Сначала завершите диктовку."); return; }
+    if (id === state.activeChatId) {
+      state.historyOpen = false;
+      render(true);
+      return;
+    }
+    cancelVoice();
     disconnectEvents();
+    saveDraft(state.pendingText);
     state.activeChatId = id;
-    state.pendingText = "";
+    restoreDraft(id);
     if (state.file && state.file.url) URL.revokeObjectURL(state.file.url);
     state.file = null;
     state.view = null;
     state.chatError = "";
+    state.voiceError = "";
     state.composerReplaceRunId = null;
     state.activity = "";
-    if (state.mode === "mock") { saveLocal(); render(); return; }
+    state.historyOpen = false;
+    if (state.mode === "mock") { saveLocal(); render(true); return; }
     state.messages = [];
     state.runs = [];
-    state.loadingChat = true;
-    render();
+    state.loadingChat = !!id;
+    render(true);
+    if (!id) return;
     try { await loadChatHttp(id); }
-    catch (e) { if (state.activeChatId === id) showError(e); }
-    finally { if (state.activeChatId === id) { state.loadingChat = false; render(); } }
+    catch (e) {
+      if (state.activeChatId === id && e.status === 404) await forgetChat(id);
+      else if (state.activeChatId === id) showError(e);
+    } finally { if (state.activeChatId === id) { state.loadingChat = false; render(true); } }
+  }
+  async function createChat() {
+    var chat = state.mode === "http"
+      ? await request("/chats", { method: "POST", idempotency: uuid(), body: "{}" })
+      : { id: "chat_" + uuid().slice(0, 8), title: "Новый диалог", updated_at: new Date().toISOString() };
+    state.chats.unshift(chat);
+    return chat;
   }
   async function newChat() {
     if (state.creatingChat || state.recording) return;
     state.creatingChat = true;
     try {
-      var chat = state.mode === "http"
-        ? await request("/chats", { method: "POST", idempotency: uuid(), body: "{}" })
-        : { id: "chat_" + uuid().slice(0, 8), title: "Новый диалог", updated_at: new Date().toISOString() };
-      state.chats.unshift(chat);
+      var chat = await createChat();
       await switchChat(chat.id);
+      var input = document.getElementById("composer-text");
+      if (input) input.focus();
     } catch (e) { showError(e); }
     finally { state.creatingChat = false; }
+  }
+  async function forgetChat(id) {
+    state.chats = state.chats.filter(function (chat) { return chat.id !== id; });
+    state.messages = state.messages.filter(function (message) { return message.chat_id !== id; });
+    state.runs = state.runs.filter(function (run) { return run.chat_id !== id; });
+    Object.keys(state.pendingMessages).forEach(function (key) {
+      if (state.pendingMessages[key].chat_id === id) delete state.pendingMessages[key];
+    });
+    try { delete state.drafts[draftKey(id)]; sessionStorage.removeItem(draftKey(id)); } catch (_) {}
+    if (state.activeChatId === id) {
+      state.pendingText = "";
+      if (!state.chats.length && state.chatCursor) await loadMoreChats();
+      await switchChat(state.chats[0] ? state.chats[0].id : null);
+    } else refreshHistory();
+    saveLocal();
+  }
+  async function deleteChat() {
+    var chat = activeChat();
+    if (!chat || state.deletingChat) return;
+    var dialog = root.querySelector(".agent-delete-dialog");
+    var confirm = dialog.querySelector('[data-action="confirm-delete"]');
+    var error = dialog.querySelector("#agent-delete-error");
+    if (state.mode === "mock" && (isRunning() || pendingPaymentRun())) {
+      error.textContent = pendingPaymentRun() ? "Сначала подтвердите или отмените платёж." : "Дождитесь завершения запроса.";
+      return;
+    }
+    state.deletingChat = true;
+    confirm.disabled = true;
+    confirm.textContent = "Удаляем…";
+    error.textContent = "";
+    try {
+      if (state.mode === "http") await request("/chats/" + encodeURIComponent(chat.id), { method: "DELETE" });
+      dialog.close();
+      await forgetChat(chat.id);
+      try { localStorage.setItem("vadarod-chat-deleted", JSON.stringify({ id: chat.id, mode: state.mode, nonce: uuid() })); } catch (_) {}
+      if (root.classList.contains("open")) document.getElementById("composer-text")?.focus();
+    } catch (failure) {
+      if (failure.status === 401) showError(failure);
+      else error.textContent = failure.message || "Не удалось удалить чат.";
+    } finally {
+      state.deletingChat = false;
+      confirm.disabled = false;
+      confirm.textContent = "Удалить чат";
+    }
   }
   async function loadChatHttp(id) {
     var load = ++state.chatLoad;
@@ -349,6 +439,7 @@
       catch (e) {
         if (state.activeChatId !== id) return;
         if (e.status === 401) showError(e);
+        else if (e.status === 404) await forgetChat(id);
         else recoverEvents(id, 5000);
       }
     }, delay);
@@ -386,9 +477,7 @@
         chat.title = d.message.text.slice(0, 60);
         var title = root.querySelector(".chat-head h2");
         if (title && chat.id === state.activeChatId) title.textContent = chat.title;
-        var select = root.querySelector("#agent-chat-select");
-        var option = select && Array.from(select.options).find(function (item) { return item.value === chat.id; });
-        if (option) option.textContent = chat.title;
+        refreshHistory();
       }
     }
     if (packet.type === "run.updated") upsertRun(d.run);
@@ -427,6 +516,10 @@
     var old = state.payments[payment.id];
     if (old && payment.revision < old.revision) return;
     state.payments[payment.id] = payment;
+    if (payment.status !== "pending_confirmation") {
+      clearUnknownPayment(payment.id);
+      if (payment.status !== "reconciling") delete state.paymentErrors[payment.id];
+    }
     if (payment.status === "pending_confirmation" && payment.expires_at && !state.expiryTimers[payment.id]) {
       var delay = Math.max(0, new Date(payment.expires_at).getTime() - Date.now());
       state.expiryTimers[payment.id] = setTimeout(function () {
@@ -438,43 +531,101 @@
       }, delay + 100);
     }
   }
-  function render() {
+  function render(resetScroll) {
     if (!root || !root.classList.contains("open")) return;
     if (state.mode === "boot") {
       root.innerHTML = '<div class="agent-chat-shell" role="status">Открываем чат…</div>';
       return;
     }
     if (state.mode === "login") { loginView(); return; }
-    root.innerHTML = '<div class="agent-chat-shell" role="dialog" aria-label="Банковский помощник">' + chatPanel() + '</div>';
+    var oldList = document.getElementById("chat-list");
+    var scrollTop = oldList && oldList.scrollTop;
+    var atEnd = !oldList || oldList.scrollHeight - oldList.clientHeight - scrollTop < 50;
+    var active = document.activeElement;
+    var inputFocused = active && active.id === "composer-text";
+    var selection = inputFocused ? [active.selectionStart, active.selectionEnd] : null;
+    var oldDialog = root.querySelector(".agent-delete-dialog[open]");
+    if (oldDialog) { renderChat(); return; }
+    root.innerHTML = '<div class="agent-chat-shell" role="dialog" aria-modal="true" aria-label="Банковский помощник">' + chatPanel() + '</div>';
     bindChat();
-    scrollMessages();
+    updateComposer();
+    if (resetScroll || atEnd) scrollMessages();
+    else document.getElementById("chat-list").scrollTop = scrollTop;
+    if (selection) {
+      var input = document.getElementById("composer-text");
+      if (!input.parentElement.closest("[hidden]")) { input.focus(); input.setSelectionRange(selection[0], selection[1]); }
+    }
   }
   function scrollMessages() {
     var list = document.getElementById("chat-list");
     if (list) list.scrollTop = list.scrollHeight;
   }
+  var icons = {
+    bank: '<path d="M3 9h18L12 3 3 9Zm2 11h14M7 10v7m5-7v7m5-7v7"/>',
+    history: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+    chat: '<path d="M5 17 4 21l5-3h9a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v7a3 3 0 0 0 2 3Z"/>',
+    file: '<path d="M7 12.5 13.5 6a3 3 0 0 1 4.2 4.2l-8 8a4.5 4.5 0 1 1-6.4-6.4l8-8"/><path d="m8 13 5-5"/>',
+    mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11v1a6 6 0 0 0 12 0v-1M12 18v3"/>',
+    send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+    dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    chevron: '<path d="m8 10 4 4 4-4"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    error: '<path d="M12 7v5m0 4h.01"/><circle cx="12" cy="12" r="9"/>',
+    wait: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
+    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>'
+  };
+  function icon(name) {
+    return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
+  }
+  function iconButton(actionName, glyph, label, extra) {
+    return '<button type="button" class="agent-icon-button" data-action="' + actionName + '" aria-label="' + label + '" title="' + label + '" ' + (extra || "") + '>' + icon(glyph) + '</button>';
+  }
+  function renderHistory() {
+    return '<div class="agent-history-head"><span>Диалоги</span>' +
+      iconButton("new-chat", "plus", "Новый диалог") + '</div>' +
+      (state.chats.length ? '<ul class="agent-chat-history">' + state.chats.map(function (chat) {
+        return '<li><button class="agent-history-item" data-chat-id="' + escapeHtml(chat.id) + '"' +
+          (chat.id === state.activeChatId ? ' aria-current="true"' : '') + ' title="' + escapeHtml(chat.title) + '">' +
+          icon("chat") + '<span>' + escapeHtml(chat.title) + '</span></button></li>';
+      }).join("") + '</ul>' : '<p class="agent-history-empty">Здесь будут ваши диалоги.</p>') +
+      (state.chatCursor ? '<button class="link-button agent-more-chats" data-action="more-chats">Показать ещё</button>' : '');
+  }
   function chatPanel() {
     var chat = activeChat();
     var busy = state.loadingChat || state.sending || isRunning();
-    return '<aside class="chat-panel panel" aria-label="Диалог с агентом"><div class="chat-head"><span class="avatar">✦</span><div><h2>' +
-      escapeHtml(chat && chat.title || "Чат с помощником") + '</h2><small>' + (state.mode === "mock" ? "Сценарий без сервера" : "Банковский агент") +
-      '</small></div><span class="grow"></span><button aria-label="Настройки общения" title="Настройки общения" data-action="preferences">⚙</button><button aria-label="Закрыть чат" title="Закрыть чат" data-action="close-chat">×</button></div>' +
-      '<div class="agent-chat-controls"><label>Диалог <select class="text-input" id="agent-chat-select">' + state.chats.map(function (item) {
-        return '<option value="' + escapeHtml(item.id) + '"' + (item.id === state.activeChatId ? ' selected' : '') + '>' + escapeHtml(item.title) + '</option>';
-      }).join("") + '</select></label><button class="btn small" data-action="new-chat">Новый диалог</button></div>' +
-      '<div class="chat-list" id="chat-list" aria-label="История диалога"' + (state.view ? ' hidden' : '') + '>' + renderMessages() + '</div>' +
+    return '<section class="chat-panel panel" aria-label="Диалог с агентом">' +
+      '<header class="chat-head">' + iconButton("toggle-history", "history", "История диалогов", 'aria-controls="agent-history" aria-expanded="' + state.historyOpen + '"') +
+      '<span class="agent-emblem">' + icon("bank") + '</span><div class="agent-title"><h2>' + escapeHtml(chat && chat.title || "Банковский агент") +
+      '</h2><small>' + (state.mode === "mock" ? "Сценарий без сервера" : "VADAROD · Демо") + '</small></div>' +
+      '<div class="agent-header-actions">' + (chat ? '<details class="agent-chat-menu"><summary aria-label="Действия с диалогом" title="Действия с диалогом">' + icon("dots") + '</summary>' +
+      '<button data-action="delete-chat">' + icon("trash") + 'Удалить чат</button></details>' : '') +
+      iconButton("preferences", "settings", "Настройки общения", 'aria-expanded="' + !!state.preferencesOpen + '"') +
+      iconButton("close-chat", "close", "Закрыть чат") + '</div></header>' +
+      '<div class="agent-workspace"><nav id="agent-history" class="agent-history' + (state.historyOpen ? ' visible' : '') + '" aria-label="История диалогов">' + renderHistory() + '</nav>' +
+      '<div class="agent-conversation"><div class="chat-list" id="chat-list" aria-label="Переписка"' + (state.view ? ' hidden' : '') + '>' + renderMessages() + '</div>' +
       '<div class="agent-visually-hidden" id="agent-progress-announcement" role="status">' + escapeHtml(progressAnnouncement()) + '</div>' +
       '<div class="chat-list agent-source" id="agent-source"' + (state.view ? '' : ' hidden') + '>' + (state.view ? sourceView() : '') + '</div>' +
-      (state.preferencesOpen ? '<section class="agent-preferences"><button class="agent-preferences-close" data-action="close-preferences" aria-label="Закрыть настройки">×</button><b>Настройки ответа</b><div class="settings-grid"><label class="field">Тон<select class="text-input" name="tone">' + ["professional","neutral","friendly"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.tone===v?"selected":"")+'>'+prefLabels.tone[v]+'</option>';}).join("") + '</select></label><label class="field">Подробность<select class="text-input" name="verbosity">' + ["brief","detailed"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.verbosity===v?"selected":"")+'>'+prefLabels.verbosity[v]+'</option>';}).join("") + '</select></label></div><button class="btn small" data-action="logout">Выйти из демосессии</button></section>' : "") +
+      (state.preferencesOpen ? '<section class="agent-preferences" aria-label="Настройки ответа"><div class="agent-preferences-head"><strong>Настройки ответа</strong>' +
+        iconButton("close-preferences", "close", "Закрыть настройки") + '</div><div class="settings-grid"><label class="field">Тон<select class="text-input" name="tone">' + ["professional","neutral","friendly"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.tone===v?"selected":"")+'>'+prefLabels.tone[v]+'</option>';}).join("") + '</select></label><label class="field">Подробность<select class="text-input" name="verbosity">' + ["brief","detailed"].map(function(v){return '<option value="'+v+'" '+(state.session.preferences.verbosity===v?"selected":"")+'>'+prefLabels.verbosity[v]+'</option>';}).join("") + '</select></label></div><button class="btn small" data-action="logout">Выйти из демосессии</button></section>' : "") +
       '<div id="agent-status" class="agent-status" role="status">' + escapeHtml(state.activity || state.notice) + '</div>' +
       '<div id="agent-error" role="alert">' + (state.chatError ? '<p class="error-box">' + escapeHtml(state.chatError) + '</p>' : '') + '</div>' +
-      '<div class="composer" id="composer"' + (state.view ? ' hidden' : '') + '>' + (state.composerReplaceRunId ? '<div class="attached">Изменение предпросмотра <button class="btn small" data-action="stop-edit">Отмена изменения</button></div>' : '') + '<div id="attachment-slot">' + renderAttachment() + '</div><textarea id="composer-text" maxlength="4000" placeholder="Напишите вопрос или поручение…" aria-label="Сообщение">' + escapeHtml(state.pendingText) + '</textarea>' +
-      '<div id="agent-pending-payment">' + renderPendingPaymentNotice() + '</div>' +
-      '<div class="composer-row"><button class="btn small" data-action="attach" aria-label="Прикрепить счёт" title="PDF, PNG или JPEG до 10 МиБ">📎 Счёт</button><input type="file" id="file-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
-      '<button class="btn small" data-action="voice" aria-label="' + (state.recording ? "Готово, остановить диктовку" : "Начать диктовку") + '">' + (state.recording ? "Готово" : "🎙 Диктовать") + '</button>' +
-      (state.recording ? '<button class="btn small" data-action="cancel-recording">Отмена</button>' : "") +
-      '<span class="spacer"></span><span class="muted agent-composer-hint">Enter отправляет · Shift+Enter — перенос</span>' +
-      '<button class="btn primary" id="send-message" ' + (busy ? "disabled title=\"Дождитесь завершения текущего шага\"" : "") + '>Отправить</button></div></div></aside>';
+      '<div class="composer" id="composer"' + (state.view ? ' hidden' : '') + '><div class="agent-composer-inner">' +
+      (state.composerReplaceRunId ? '<div class="attached">Изменение предпросмотра <button class="btn small" data-action="stop-edit">Отмена изменения</button></div>' : '') +
+      '<div id="attachment-slot">' + renderAttachment() + '</div><textarea rows="2" id="composer-text" maxlength="4000" placeholder="Напишите вопрос или поручение…" aria-label="Сообщение" aria-describedby="agent-voice-error">' + escapeHtml(state.pendingText) + '</textarea>' +
+      '<div id="agent-pending-payment">' + renderPendingPaymentNotice() + '</div><div id="agent-voice-panel">' + renderVoice() + '</div>' +
+      '<div id="agent-voice-error" role="alert">' + escapeHtml(state.voiceError) + '</div>' +
+      '<div class="composer-row">' + iconButton("attach", "file", "Прикрепить счёт") +
+      '<input type="file" id="file-picker" accept=".pdf,image/png,image/jpeg,application/pdf" hidden>' +
+      iconButton("voice", "mic", "Начать диктовку", state.recording ? "hidden" : "") +
+      '<span class="spacer"></span><span class="muted agent-composer-hint">Enter · отправить</span>' +
+      '<button class="agent-send" aria-label="Отправить сообщение" title="Отправить сообщение" id="send-message"' + (busy ? " disabled" : "") + '>' + icon("send") + '</button></div></div></div></div></div>' +
+      '<dialog class="agent-delete-dialog" aria-labelledby="agent-delete-title"><h2 id="agent-delete-title">Удалить чат?</h2>' +
+      '<p>Диалог исчезнет из истории. Платёжные документы сохранятся.</p><div id="agent-delete-error" role="alert"></div>' +
+      '<div class="card-actions"><button class="btn" data-action="cancel-delete" autofocus>Отмена</button><button class="btn danger" data-action="confirm-delete">Удалить чат</button></div></dialog></section>';
   }
   function renderAttachment() {
     if (!state.file) return "";
@@ -492,35 +643,55 @@
     return step.label;
   }
   function renderRunProgress(run, visible) {
-    var result = "";
-    if (run.steps.length) {
-      result += '<section class="agent-run" aria-label="Шаги помощника"><ol class="run-steps">' + run.steps.map(function (step, index) {
-        var status = { running: "В работе", done: "Готово", failed: "Ошибка" }[step.status];
-        var action = state.stepActions.get(run.id + ":" + step.id) || step.label;
-        var detail = step.status !== "running" && step.label !== action ? step.label : "";
-        var style = ["running", "done", "failed"].includes(step.status) ? step.status : "";
-        return '<li class="agent-run-step ' + style + '"><span class="agent-step-number" aria-hidden="true">' + (index + 1) +
-          '</span><div class="agent-step-text"><b>' + escapeHtml(action) + '</b>' +
-          (detail ? '<p>' + escapeHtml(detail) + '</p>' : '') + '</div><span class="agent-step-status">' +
-          escapeHtml(status) + '</span></li>';
-      }).join("") + "</ol></section>";
+    var running = ["queued", "running"].includes(run.status);
+    var current = run.steps.filter(function (step) { return step.status === "running"; }).slice(-1)[0];
+    var last = run.steps[run.steps.length - 1];
+    var label = current ? current.action_label || current.label :
+      running ? (last && last.status === "failed" ? "Повторяю запрос к банку" : "Готовлю следующий шаг") :
+      run.status === "waiting_input" ? "Нужно уточнение" :
+      run.status === "waiting_confirmation" ? "Платёж ждёт подтверждения" :
+      run.status === "failed" ? "Запрос завершился с ошибкой" : "Шаги агента";
+    var result = '<div class="agent-turn" id="turn-' + escapeHtml(run.id) + '">';
+    if (run.steps.length || running) {
+      result += '<details class="agent-run" data-run-details="' + escapeHtml(run.id) + '"' +
+        (state.expandedRuns.get(run.id) ? ' open' : '') + '><summary>' +
+        (running || current ? '<span class="agent-spinner" aria-hidden="true"></span>' : icon(run.status === "failed" ? "error" : "wait")) +
+        '<span class="agent-step-summary">' + escapeHtml(label) + '</span>' +
+        (run.steps.length ? '<span class="agent-step-count">' + run.steps.length + '</span>' : '') + icon("chevron") + '</summary>' +
+        '<ol class="run-steps">' + run.steps.map(function (step) {
+          var action = step.action_label || state.stepActions.get(run.id + ":" + step.id) || step.label;
+          var resultText = step.status !== "running" && step.label !== action ? step.label : "";
+          var status = { running: "В работе", done: "Готово", failed: "Ошибка" }[step.status];
+          return '<li class="agent-run-step">' + (step.status === "running" ? '<span class="agent-spinner"></span>' : icon(step.status === "failed" ? "error" : "check")) +
+            '<div class="agent-step-text"><b>' + escapeHtml(action) + '</b>' +
+            (resultText ? '<p>' + escapeHtml(resultText) + '</p>' : '') + (step.source ? renderSources([step.source]) : '') +
+            '</div><span class="agent-step-status">' + escapeHtml(status) + '</span></li>';
+        }).join("") + "</ol></details>";
     }
     if (run.question && run.status === "waiting_input") result += '<div class="agent-run-result">' + renderQuestion(run) + '</div>';
-    if (run.error) result += '<div class="agent-run-result error-box">' + escapeHtml(run.error.message) + "</div>";
+    if (run.error) {
+      result += '<div class="agent-run-result error-box"><p>' + escapeHtml(run.error.message) + '</p><div class="card-actions">';
+      if (run.error.recovery === "retry_read") result += '<button class="btn small" data-action="retry-run" data-run="' + run.id + '">Повторить запрос</button>';
+      if (run.error.recovery === "check_payment" && run.payment_id) result += '<button class="btn small" data-action="refresh-payment" data-payment="' + run.payment_id + '">Обновить статус</button>';
+      result += '</div></div>';
+    }
+    if (!running && (run.steps.length || run.question || run.error)) {
+      result += '<button class="agent-explain" data-action="explain-run" data-run="' + escapeHtml(run.id) + '">Объяснить</button>';
+    }
     if (run.payment_id && !visible.some(function (message) {
       return (message.cards || []).some(function (card) { return card.type === "payment" && card.data.payment_id === run.payment_id; });
     })) result += '<div class="agent-run-result">' + paymentCard(state.payments[run.payment_id]) + '</div>';
-    return result;
+    return result + '</div>';
   }
   function renderTyping() {
     return '<div class="agent-typing" aria-hidden="true"><span class="avatar">✦</span>' +
       '<span>Помощник готовит ответ<span class="agent-typing-dots"><i></i><i></i><i></i></span></span></div>';
   }
   function renderMessages() {
-    if (state.loadingChat) return '<p role="status">Загружаем диалог…</p>';
+    if (state.loadingChat) return '<div class="agent-skeleton" role="status"><span>Загружаем диалог…</span><i></i><i></i><i></i></div>';
     var visible = state.messages.filter(function (m) { return m.chat_id === state.activeChatId; });
     if (!visible.length) {
-      return '<div class="chat-empty"><h3>Банковские задачи — под контролем</h3><p>Спросите о счетах, найдите операцию, проверьте прогноз или подготовьте повторный платёж. Решение об отправке всегда остаётся за вами.</p><div class="suggestions">' +
+      return '<div class="chat-empty"><span class="agent-emblem">' + icon("bank") + '</span><h3>Чем помочь?</h3><p>Проверьте счета, найдите операцию или подготовьте платёж.</p><div class="suggestions">' +
         ['Покажи счета', 'Найди последний платёж Альфе', 'Хватит ли денег до конца месяца?'].map(function (s) { return '<button data-suggest="' + escapeHtml(s) + '">' + escapeHtml(s) + "</button>"; }).join("") +
         "</div></div>";
     }
@@ -545,7 +716,7 @@
     }).join("");
     var last = visible[visible.length - 1];
     var sendingLast = state.sending && last.status === "sending";
-    return html + (last.role === "user" && (sendingLast || isRunning()) ? renderTyping() : "");
+    return html + (last.role === "user" && sendingLast && !last.run_id ? renderTyping() : "");
   }
   function renderQuestion(run) {
     var q = run.question;
@@ -628,7 +799,7 @@
   }
   var STATUS = {
     pending_confirmation: ["Ожидает вашего решения", "warn"],
-    submitting: ["Отправляем поручение", "warn"], reconciling: ["Проверяем статус в банке", "warn"],
+    submitting: ["Отправляем поручение", "warn"], reconciling: ["Статус отправки уточняется", "warn"],
     accepted: ["Принят банком", "success"], awaiting_second_signature: ["Ожидает второй подписи", "warn"],
     executed: ["Исполнен банком плательщика", "success"], declined: ["Отклонён", "error"],
     cancelled: ["Отменён", ""], superseded: ["Заменён новым предпросмотром", ""], expired: ["Срок подтверждения истёк", "error"]
@@ -637,7 +808,9 @@
     if (!p) return '<section class="card-in-chat"><h3>Предпросмотр платежа</h3><p>Загружаем актуальное состояние…</p></section>';
     var st = STATUS[p.status] || [p.bank_status_label || p.status, ""];
     var valid = p.status === "pending_confirmation" && new Date(p.expires_at).getTime() > Date.now();
-    var deciding = !!state.decisions[p.id];
+    var deciding = state.decisions[p.id];
+    var uncertain = isUnknownPayment(p.id);
+    var immediateError = state.paymentErrors[p.id];
     var html = '<section class="card-in-chat payment-card" data-payment="' + escapeHtml(p.id) + '"><h3>Платёж · версия ' + escapeHtml(p.version) + '</h3>' +
       statusPill(st[0], st[1]) + kv("Получатель", p.recipient_name) + kv("УНП", p.recipient_unp) +
       kv("Счёт получателя", p.recipient_number) + kv("БИК / банк", [p.recipient_bic, p.recipient_bank].filter(Boolean).join(" · ")) +
@@ -645,13 +818,19 @@
       kv("Сумма", rub(p.amount_minor)) + kv("Доступно до решения", rub(p.available_minor)) +
       kv("Срок решения", time(p.expires_at)) +
       (p.source ? renderSources([p.source]) : "") + (p.forecast ? forecastCard(p.forecast, "payment") : "");
-    if (p.reason) html += '<p class="error-box">' + escapeHtml(p.reason) + "</p>";
-    if (p.status === "pending_confirmation") {
+    if (p.reason || immediateError) html += '<p class="error-box" role="status">' + escapeHtml(immediateError || p.reason) + "</p>";
+    if (uncertain && p.status === "pending_confirmation") {
+      html += '<p class="notice" role="status">Ответ на отправку потерян. Сначала обновите статус поручения.</p><div class="card-actions">' +
+        '<button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '">Обновить статус</button>' +
+        '<button class="btn danger" data-decision="cancel" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '">Отменить черновик</button></div>';
+    } else if (p.status === "pending_confirmation") {
       html += '<div class="card-actions"><button class="btn primary" data-decision="confirm" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '" ' + (valid && !deciding ? "" : "disabled") +
-        '>Подтвердить и отправить ' + rub(p.amount_minor) + '</button><button class="btn" data-action="edit-payment" data-payment="' + escapeHtml(p.id) + '">Изменить</button><button class="btn danger" data-decision="cancel" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '" ' + (deciding ? "disabled" : "") + '>Отменить</button></div>' +
+        (deciding === "confirm" ? ' aria-busy="true"><span class="agent-spinner"></span> Отправляем…' : '>Подтвердить и отправить ' + rub(p.amount_minor)) +
+        '</button><button class="btn" data-action="edit-payment" data-payment="' + escapeHtml(p.id) + '"' + (deciding ? " disabled" : "") + '>Изменить</button><button class="btn danger" data-decision="cancel" data-payment-id="' + escapeHtml(p.id) + '" data-version="' + p.version + '" ' + (deciding ? "disabled" : "") +
+        (deciding === "cancel" ? ' aria-busy="true"><span class="agent-spinner"></span> Отменяем…' : '>Отменить') + '</button></div>' +
         '<p class="muted">Подтверждение создаёт и отправляет одно поручение по этому снимку. Дефицит прогноза сам по себе не запрещает оплату.</p>';
     } else if (["reconciling", "submitting", "accepted", "awaiting_second_signature"].includes(p.status)) {
-      html += '<div class="card-actions"><button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '">Проверить статус</button>' +
+      html += '<div class="card-actions"><button class="btn" data-action="refresh-payment" data-payment="' + escapeHtml(p.id) + '">Обновить статус</button>' +
         (p.document_id ? '<button class="btn" data-source-kind="document" data-source-id="' + escapeHtml(p.document_id) + '">Открыть документ</button>' : "") + "</div>";
     } else if (p.status === "executed" && p.receipt) {
       html += kv("Исполнен", time(p.receipt.executed_at)) + kv("Остаток после операции", rub(p.receipt.ledger_after_minor)) +
@@ -843,23 +1022,30 @@
     return '<div class="agent-pending-payment"><span>Черновик ждёт вашего решения. Другую задачу можно начать в новом диалоге.</span>' +
       '<button class="btn small" data-source-kind="payment" data-source-id="' + escapeHtml(pending.payment_id) + '">К предпросмотру</button></div>';
   }
-  async function sendMessage(text, contextSource, replaceRunId, explainPaymentId, retryKey) {
-    if (state.sending || state.loadingChat) return;
+  async function sendMessage(text, contextSource, replaceRunId, explainPaymentId, retryKey, replay, explainRunId) {
+    if (state.sending || state.loadingChat || (state.recording && !explainRunId)) return;
+    var typedExplanation = false;
+    var why = /^(?:почему(?: ты так решил| такой расч[её]т| ты задал этот вопрос| возникла ошибка)?|объясни)[?!.\s]*$/i.test(text);
+    if (!explainRunId && why && !explainPaymentId && !state.file && !retryKey) {
+      explainRunId = state.runs.filter(function (run) { return run.chat_id === state.activeChatId; })
+        .sort(function (a, b) { return (messageById(a.message_id)?.created_at || "").localeCompare(messageById(b.message_id)?.created_at || ""); }).slice(-1)[0]?.id;
+      typedExplanation = !!explainRunId;
+    }
     text = String(text || "").trim();
     if (!text && !state.file && !retryKey) return;
-    if (isRunning() && !retryKey) { state.pendingText = text; toast("Команда будет доступна после завершения текущего шага."); return; }
+    if (isRunning() && !retryKey) { if (!explainRunId && !replay) saveDraft(text); toast("Команда будет доступна после завершения текущего шага."); return; }
     var waitingInput = state.runs.find(function (r) { return r.chat_id === state.activeChatId && r.status === "waiting_input" && r.question; });
-    if (waitingInput && waitingInput.question.allow_text && text && !retryKey && !contextSource && !replaceRunId && !explainPaymentId && !state.composerReplaceRunId) {
-      if (await answerQuestion(waitingInput.id, waitingInput.question.id, null, text)) { state.pendingText = ""; render(); }
+    if (waitingInput && waitingInput.question.allow_text && text && !retryKey && !contextSource && !replaceRunId && !explainPaymentId && !explainRunId && !state.composerReplaceRunId) {
+      if (await answerQuestion(waitingInput.id, waitingInput.question.id, null, text)) { saveDraft(""); render(); }
       return;
     }
     if (!retryKey && !replaceRunId) replaceRunId = state.composerReplaceRunId;
     var openPaymentRun = pendingPaymentRun();
-    if (!retryKey && openPaymentRun && !explainPaymentId && !replaceRunId) {
+    if (!retryKey && openPaymentRun && !explainPaymentId && !explainRunId && !replaceRunId) {
       if (!contextSource && !state.file && /почему|откуда|объясни|покажи (?:расч[её]т|прогноз|источник)|получил[аи]? ли|сколько останется/.test(text.toLowerCase())) {
         explainPaymentId = openPaymentRun.payment_id;
       } else {
-        state.pendingText = text;
+        saveDraft(text);
         var input = document.getElementById("composer-text");
         if (input) input.value = text;
         showError(new Error("В этом диалоге есть черновик. Откройте предпросмотр, чтобы принять решение, или начните новый диалог."));
@@ -869,16 +1055,30 @@
     var attachmentName = state.file && state.file.name;
     if (text.length > 4000) { toast("Сообщение длиннее 4000 символов"); return; }
     var current = activeChat();
-    if (!current) return;
+    if (!current) {
+      if (state.creatingChat) return;
+      state.creatingChat = true;
+      try {
+        current = await createChat();
+        saveDraft("");
+        state.activeChatId = current.id;
+        state.historyOpen = false;
+        state.lastSeq = 0;
+        if (state.mode === "http") connectEvents(current.id);
+      } catch (error) {
+        showError(error);
+        return;
+      } finally { state.creatingChat = false; }
+    }
     var retryMessage = retryKey && state.pendingMessages[retryKey];
     if (retryKey && (!retryMessage || retryMessage.chat_id !== current.id)) return;
     state.sending = true;
     state.chatError = "";
     var file = state.file;
     updateComposer();
-    var attachmentIds = retryMessage ? (retryMessage.attachment_ids || []) : [];
+    var attachmentIds = retryMessage ? (retryMessage.attachment_ids || []) : replay ? (replay.attachment_ids || []) : [];
     try {
-      if (file && !retryMessage) {
+      if (file && !retryMessage && !replay && !explainRunId && !explainPaymentId) {
         if (state.mode === "http") {
           if (!file.uploaded) {
             file.state = "Загружаем…"; updateComposer();
@@ -900,6 +1100,7 @@
         if (contextSource) payload.context_source = contextSource;
         if (replaceRunId) payload.replace_run_id = replaceRunId;
         if (explainPaymentId) payload.explain_payment_id = explainPaymentId;
+        if (explainRunId) payload.explain_run_id = explainRunId;
       }
       var optimistic = retryMessage || {
         id: "local_" + key, chat_id: current.id, role: "user", client_command_id: key,
@@ -907,15 +1108,22 @@
       };
       optimistic.status = "sending";
       upsertMessage(optimistic);
-      if (!retryMessage) {
-        state.pendingText = "";
+      if (!retryMessage && (!explainRunId || typedExplanation) && !replay && !explainPaymentId) {
+        saveDraft("");
         state.composerReplaceRunId = null;
         state.file = null;
         if (file && file.url && state.mode === "http") URL.revokeObjectURL(file.url);
       }
       render();
       if (state.mode === "mock") {
-        mockSend(current.id, text, attachmentIds, key, contextSource, replaceRunId, explainPaymentId, attachmentName);
+        if (explainRunId) {
+          var target = runById(explainRunId);
+          var explanation = target.steps.map(function (step) { return "- " + step.label; }).join("\n");
+          var payment = state.payments[target.payment_id];
+          if (payment?.forecast) explanation += "\n\nПосле платежа останется " + rub(payment.forecast.after_candidate_minor) + ".";
+          optimistic.status = "sent";
+          mockAssistant(target, explanation || target.question?.text || target.error?.message || "Банковских шагов пока нет.", [], target.steps.flatMap(function (step) { return step.source ? [step.source] : []; }));
+        } else mockSend(current.id, text, attachmentIds, key, contextSource, replaceRunId, explainPaymentId, attachmentName);
         return;
       }
       state.pendingMessages[key] = optimistic;
@@ -924,6 +1132,11 @@
           method: "POST", body: JSON.stringify(payload), idempotency: key
         });
         if (state.activeChatId !== current.id || state.mode !== "http") return;
+        if (retryMessage && state.pendingText === text) {
+          saveDraft("");
+          var input = document.getElementById("composer-text");
+          if (input) input.value = "";
+        }
         if (state.pendingMessages[key]) {
           optimistic.status = "sent";
           optimistic.id = ack.message_id;
@@ -937,6 +1150,11 @@
       } catch (e) {
         if (state.activeChatId === current.id && state.pendingMessages[key]) {
           optimistic.status = "Не отправлено · " + e.message;
+          if (!state.pendingText && !retryMessage && (!explainRunId || typedExplanation) && !replay && !explainPaymentId) {
+            saveDraft(text);
+            var composer = document.getElementById("composer-text");
+            if (composer) composer.value = text;
+          }
           upsertMessage(optimistic);
           if (e.body && e.body.code === "run_busy") {
             try { await loadChatHttp(current.id); }
@@ -967,9 +1185,23 @@
     var pendingPayment = document.getElementById("agent-pending-payment");
     if (slot) slot.innerHTML = renderAttachment();
     if (send) {
-      send.disabled = state.sending || state.loadingChat || isRunning();
-      send.textContent = state.sending ? "Отправляем…" : "Отправить";
+      send.disabled = state.sending || state.loadingChat || isRunning() || !!state.recording || !(state.pendingText.trim() || state.file);
+      send.innerHTML = state.sending ? '<span class="agent-spinner" aria-hidden="true"></span>' : icon("send");
+      send.setAttribute("aria-label", state.sending ? "Отправляем сообщение" : "Отправить сообщение");
     }
+    var voicePanel = document.getElementById("agent-voice-panel");
+    var voiceError = document.getElementById("agent-voice-error");
+    var mic = root.querySelector('[data-action="voice"]');
+    var voicePhase = state.recording?.phase || "";
+    if (voicePanel && voicePanel.dataset.phase !== voicePhase) {
+      voicePanel.dataset.phase = voicePhase;
+      voicePanel.innerHTML = renderVoice();
+      voicePanel.querySelectorAll("button").forEach(function (button) {
+        button.onclick = function () { action(button.dataset.action, button); };
+      });
+    }
+    if (voiceError && voiceError.textContent !== state.voiceError) voiceError.textContent = state.voiceError;
+    if (mic) mic.hidden = !!state.recording;
     if (status) status.textContent = state.activity || state.notice || "";
     if (pendingPayment) {
       var notice = renderPendingPaymentNotice();
@@ -986,14 +1218,26 @@
     var list = document.getElementById("chat-list");
     if (list) {
       var atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-      var expanded = Array.from(list.querySelectorAll("details[open]")).map(function (node) { return node.parentElement.id; }).filter(Boolean);
-      var focusedAnswer = list.contains(document.activeElement) && document.activeElement.matches("[data-answer-text]") ? document.activeElement : null;
+      var expanded = Array.from(list.querySelectorAll("details[open]:not([data-run-details])")).map(function (node) { return node.parentElement.id; }).filter(Boolean);
+      var focused = list.contains(document.activeElement) ? document.activeElement : null;
+      var turn = focused?.closest(".agent-turn, [data-message]");
+      var controls = "button, summary, input, a";
+      var focusIndex = turn && Array.from(turn.querySelectorAll(controls)).indexOf(focused);
+      var scrollTop = list.scrollTop;
       list.innerHTML = renderMessages();
       list.querySelectorAll("details").forEach(function (node) { if (expanded.includes(node.parentElement.id)) node.open = true; });
-      if (focusedAnswer) {
-        var field = list.querySelector('[data-answer-text="' + CSS.escape(focusedAnswer.dataset.answerText) + '"]');
-        if (field) { field.value = focusedAnswer.value; field.focus(); }
+      if (focusIndex >= 0 && turn) {
+        var next = turn.id ? document.getElementById(turn.id) : list.querySelector('[data-message="' + CSS.escape(turn.dataset.message) + '"]');
+        var replacement = next && next.querySelectorAll(controls)[focusIndex];
+        if (replacement && replacement.outerHTML === focused.outerHTML) {
+          if (focused.matches("input")) {
+            replacement.value = focused.value;
+            replacement.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+          }
+          replacement.focus({ preventScroll: true });
+        }
       }
+      if (!atBottom) list.scrollTop = scrollTop;
       if (atBottom) list.scrollTop = list.scrollHeight;
     }
     if (state.view && state.view.kind === "payment") {
@@ -1003,8 +1247,14 @@
     bindChat();
   }
   function bindChat() {
-    var select = document.getElementById("agent-chat-select");
-    if (select) select.onchange = function () { switchChat(select.value); };
+    root.querySelectorAll("[data-chat-id]").forEach(function (button) {
+      button.onclick = function () { switchChat(button.dataset.chatId); };
+    });
+    root.querySelectorAll("[data-run-details] > summary").forEach(function (summary) {
+      summary.onclick = function () {
+        state.expandedRuns.set(summary.parentElement.dataset.runDetails, !summary.parentElement.open);
+      };
+    });
     root.querySelectorAll("[data-statement-card]").forEach(function (button) {
       button.onclick = function () {
         var card = state.messages.flatMap(function (message) { return message.cards || []; })
@@ -1037,7 +1287,7 @@
     var send = document.getElementById("send-message");
     var input = document.getElementById("composer-text");
     if (input) {
-      input.oninput = function () { state.pendingText = input.value; };
+      input.oninput = function () { saveDraft(input.value); updateComposer(); };
       input.onkeydown = function (e) {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(input.value); }
       };
@@ -1099,55 +1349,150 @@
     state.file = { file: file, name: file.name, size: file.size, type: file.type, url: url, key: uuid(), state: "Выбран" };
     renderChat();
   }
-  async function voiceAction(button) {
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (state.recording) {
-      if (state.recording.recorder) state.recording.recorder.stop();
-      else if (state.recording.recognition) state.recording.recognition.stop();
-      return;
-    }
-    if (state.session.speech_mode === "server") {
-      if (!navigator.mediaDevices || !window.MediaRecorder) { toast("Запись аудио недоступна. Введите сообщение текстом."); return; }
-      if (state.recording) { if (state.recording.recorder) state.recording.recorder.stop(); return; }
+  function renderVoice() {
+    var voice = state.recording;
+    if (!voice) return "";
+    var live = voice.phase === "recording";
+    var label = live ? "Идёт запись" : voice.phase === "processing" ? "Распознаём речь" : "Открываем микрофон";
+    return '<div class="agent-voice-state">' +
+      (live ? '<span class="agent-record-dot" aria-hidden="true"></span>' : '<span class="agent-spinner" aria-hidden="true"></span>') +
+      '<span role="status">' + label + '</span>' +
+      (live ? '<span class="agent-voice-time" id="agent-voice-time">00:00</span><meter id="agent-voice-level" min="0" max="1" value="0" aria-label="Уровень звука"></meter>' +
+        '<button class="btn small" data-action="finish-recording">' + icon("stop") + 'Готово</button>' : '') +
+      '<button class="btn small" data-action="cancel-recording">Отмена</button></div>';
+  }
+  function stopVoiceMedia(voice) {
+    clearInterval(voice.ticker);
+    clearTimeout(voice.limit);
+    if (voice.stream) voice.stream.getTracks().forEach(function (track) { track.stop(); });
+    if (voice.audio && voice.audio.state !== "closed") voice.audio.close().catch(function () {});
+  }
+  function finishVoice(voice, error) {
+    stopVoiceMedia(voice);
+    if (state.recording !== voice) return;
+    state.recording = null;
+    state.voiceError = error || "";
+    updateComposer();
+    if (root.classList.contains("open")) document.getElementById("composer-text")?.focus();
+  }
+  function cancelVoice() {
+    var voice = state.recording;
+    if (!voice) return;
+    voice.cancelled = true;
+    if (voice.recorder && voice.recorder.state !== "inactive") voice.recorder.stop();
+    if (voice.recognition) voice.recognition.abort();
+    finishVoice(voice);
+  }
+  function finishRecording(voice) {
+    if (!voice || voice.phase !== "recording") return;
+    voice.phase = "processing";
+    stopVoiceMeter(voice);
+    updateComposer();
+    if (voice.recorder && voice.recorder.state !== "inactive") voice.recorder.stop();
+    if (voice.recognition) voice.recognition.stop();
+  }
+  function stopVoiceMeter(voice) {
+    clearInterval(voice.ticker);
+    clearTimeout(voice.limit);
+  }
+  function startMeter(voice) {
+    voice.phase = "recording";
+    voice.startedAt = Date.now();
+    var Audio = window.AudioContext || window.webkitAudioContext;
+    var samples = new Uint8Array(256);
+    if (voice.stream && Audio) {
       try {
-        var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (!root.classList.contains("open")) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
-        var ogg = MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("audio/ogg;codecs=opus");
-        var rec = new MediaRecorder(stream, ogg ? { mimeType: "audio/ogg;codecs=opus" } : undefined);
-        var recording = { recorder: rec, stream: stream, cancelled: false };
-        var chunks = [];
-        rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
-        rec.onstop = async function () {
-          stream.getTracks().forEach(function (t) { t.stop(); });
-          state.recording = null;
-          render();
-          if (recording.cancelled) { toast("Диктовка отменена. Набранный текст сохранён."); return; }
-          var blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-          if (!blob.size) { toast("Пустая запись. Текстовый ввод доступен."); return; }
-          if (state.mode === "mock") { toast("Локальная речь: настройте browser-модель, чтобы распознать запись."); return; }
-          try {
-            var audio = /audio\/(ogg|wav)|audio\/x-wav/i.test(blob.type) ? blob : await convertToWav(blob);
-            if (audio.size > 8 * 1024 * 1024) { toast("Запись больше 8 МиБ. Сократите её и попробуйте снова."); return; }
-            var fd = new FormData(); fd.append("audio", audio, audio.type.indexOf("ogg") >= 0 ? "recording.ogg" : "recording.wav");
-            var result = await request("/speech/transcriptions", { method: "POST", body: fd });
-            appendTranscript(result.text);
-          } catch (e) { showError(e); toast("Не удалось распознать речь. Текстовый ввод доступен."); }
-        };
-        rec.start(); state.recording = recording;
-        toast("Идёт запись. Нажмите «Готово» для распознавания или «Отмена».");
-        setTimeout(function () { if (state.recording === recording) rec.stop(); }, 120000);
-        render();
-      } catch (_) { toast("Нет доступа к микрофону. Введите сообщение текстом."); }
-      return;
+        voice.audio = new Audio();
+        voice.analyser = voice.audio.createAnalyser();
+        voice.analyser.fftSize = samples.length;
+        voice.audio.createMediaStreamSource(voice.stream).connect(voice.analyser);
+      } catch (_) {}
     }
-    if (!SR) { toast("Распознавание речи в этом браузере недоступно. Введите текст."); return; }
-    var recognition = new SR(); recognition.lang = "ru-RU"; recognition.interimResults = false; recognition.maxAlternatives = 1;
-    var localRecording = { local: true, recognition: recognition, cancelled: false };
-    state.recording = localRecording; render();
-    recognition.onresult = function (e) { appendTranscript(e.results[0][0].transcript); };
-    recognition.onerror = function () { toast("Не удалось распознать речь. Введите текст вручную."); };
-    recognition.onend = function () { if (state.recording === localRecording) state.recording = null; render(); };
-    try { recognition.start(); } catch (_) { state.recording = null; render(); toast("Микрофон сейчас недоступен."); }
+    voice.ticker = setInterval(function () {
+      var seconds = Math.floor((Date.now() - voice.startedAt) / 1000);
+      var timer = document.getElementById("agent-voice-time");
+      if (timer) timer.textContent = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+      var meter = document.getElementById("agent-voice-level");
+      if (meter && voice.analyser) {
+        voice.analyser.getByteTimeDomainData(samples);
+        var rms = Math.sqrt(samples.reduce(function (sum, byte) { return sum + ((byte - 128) / 128) ** 2; }, 0) / samples.length);
+        meter.value = Math.min(1, rms * 4);
+      }
+    }, 100);
+    voice.limit = setTimeout(function () { if (state.recording === voice) finishRecording(voice); }, 120000);
+    updateComposer();
+  }
+  async function voiceAction() {
+    if (state.recording) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      state.voiceError = "Микрофон недоступен. Откройте приложение по HTTPS или введите текст.";
+      updateComposer(); return;
+    }
+    var voice = { phase: "requesting", chatId: state.activeChatId, cancelled: false };
+    state.recording = voice;
+    state.voiceError = "";
+    updateComposer();
+    try {
+      voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (voice.cancelled || state.recording !== voice) { stopVoiceMedia(voice); return; }
+      if (state.session.speech_mode === "server" && state.mode === "http") {
+        if (!window.MediaRecorder) throw new Error("Запись аудио недоступна в этом браузере.");
+        var ogg = MediaRecorder.isTypeSupported?.("audio/ogg;codecs=opus");
+        var recorder = new MediaRecorder(voice.stream, ogg ? { mimeType: "audio/ogg;codecs=opus" } : undefined);
+        var chunks = [];
+        voice.recorder = recorder;
+        recorder.ondataavailable = function (event) { if (event.data.size) chunks.push(event.data); };
+        recorder.onerror = function () { finishVoice(voice, "Запись прервалась. Попробуйте ещё раз."); };
+        recorder.onstop = async function () {
+          stopVoiceMedia(voice);
+          if (voice.cancelled || state.recording !== voice) return;
+          voice.phase = "processing";
+          updateComposer();
+          try {
+            var blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+            if (!blob.size) throw new Error("Запись пустая. Попробуйте ещё раз.");
+            var audio = /audio\/(ogg|wav)|audio\/x-wav/i.test(blob.type) ? blob : await convertToWav(blob);
+            if (state.recording !== voice) return;
+            if (audio.size > 8 * 1024 * 1024) throw new Error("Запись больше 8 МиБ. Попробуйте более короткую фразу.");
+            var fd = new FormData();
+            fd.append("audio", audio, audio.type.indexOf("ogg") >= 0 ? "recording.ogg" : "recording.wav");
+            var result = await request("/speech/transcriptions", { method: "POST", body: fd });
+            if (state.recording !== voice) return;
+            if (!result.text?.trim()) throw new Error("Речь не распознана. Попробуйте ещё раз.");
+            appendTranscript(result.text);
+            finishVoice(voice);
+          } catch (error) {
+            if (state.recording !== voice) return;
+            if (error.status === 401) showError(error);
+            else finishVoice(voice, error.message || "Не удалось распознать речь. Попробуйте ещё раз.");
+          }
+        };
+        recorder.start();
+      } else {
+        var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) throw new Error("Распознавание речи в этом браузере недоступно.");
+        var recognition = new SR();
+        voice.recognition = recognition;
+        recognition.lang = "ru-RU";
+        recognition.interimResults = false;
+        recognition.onresult = function (event) {
+          if (state.recording !== voice) return;
+          appendTranscript(event.results[0][0].transcript);
+          voice.received = true;
+        };
+        recognition.onerror = function () { finishVoice(voice, "Не удалось распознать речь. Попробуйте ещё раз."); };
+        recognition.onend = function () { finishVoice(voice, voice.received ? "" : "Запись завершена без текста. Попробуйте ещё раз."); };
+        recognition.start();
+      }
+      startMeter(voice);
+    } catch (error) {
+      if (state.recording === voice) {
+        var hint = error.name === "NotAllowedError" ? "Разрешите доступ к микрофону в браузере или введите текст." :
+          error.name === "NotFoundError" ? "Микрофон не найден. Подключите устройство или введите текст." :
+          error.message || "Микрофон сейчас недоступен.";
+        finishVoice(voice, hint);
+      }
+    }
   }
   async function convertToWav(blob) {
     var Audio = window.AudioContext || window.webkitAudioContext;
@@ -1182,24 +1527,53 @@
   }
   function appendTranscript(text) {
     var input = document.getElementById("composer-text");
-    state.pendingText = (state.pendingText ? state.pendingText.trimEnd() + " " : "") + String(text || "").trim();
+    saveDraft(((state.pendingText ? state.pendingText.trimEnd() + " " : "") + String(text || "").trim()).slice(0, 4000));
     if (input) { input.value = state.pendingText; input.focus(); }
     toast("Транскрипт добавлен в текст. Проверьте его и нажмите «Отправить».");
   }
   function action(name, el) {
     if (name === "new-chat") { newChat(); return; }
-    if (name === "preferences") { state.preferencesOpen = !state.preferencesOpen; render(); return; }
-    if (name === "close-preferences") { state.preferencesOpen = false; render(); return; }
+    if (name === "more-chats") { loadMoreChats(); return; }
+    if (name === "toggle-history") {
+      state.historyOpen = !state.historyOpen;
+      render();
+      if (state.historyOpen) root.querySelector(".agent-history button")?.focus();
+      else root.querySelector('[data-action="toggle-history"]')?.focus();
+      return;
+    }
+    if (name === "delete-chat") {
+      if (state.recording) cancelVoice();
+      var dialog = root.querySelector(".agent-delete-dialog");
+      dialog.querySelector("#agent-delete-error").textContent = "";
+      el.closest("details").open = false;
+      dialog.showModal();
+      dialog.onclose = function () { root.querySelector(".agent-chat-menu summary")?.focus(); };
+      return;
+    }
+    if (name === "cancel-delete") { if (!state.deletingChat) el.closest("dialog").close(); return; }
+    if (name === "confirm-delete") { deleteChat(); return; }
+    if (name === "explain-run") { sendMessage("Почему ты так решил?", null, null, null, null, null, el.dataset.run); return; }
+    if (name === "retry-run") {
+      var original = messageById(runById(el.dataset.run)?.message_id);
+      var source = original?.sources?.[0];
+      if (original) sendMessage(original.text, source ? { kind: source.kind, id: source.id } : null, null, null, null, original);
+      return;
+    }
+    if (name === "preferences") {
+      state.preferencesOpen = !state.preferencesOpen; render();
+      root.querySelector(state.preferencesOpen ? '[data-action="close-preferences"]' : '[data-action="preferences"]')?.focus(); return;
+    }
+    if (name === "close-preferences") { state.preferencesOpen = false; render(); root.querySelector('[data-action="preferences"]')?.focus(); return; }
     if (name === "close-chat") { closeChat(); return; }
     if (name === "logout") { logout(); return; }
-    if (name === "stop-edit") { state.composerReplaceRunId = null; state.pendingText = ""; render(); return; }
+    if (name === "stop-edit") { state.composerReplaceRunId = null; saveDraft(""); render(); return; }
     if (name === "refresh-payment") { refreshPayment(el.dataset.payment); return; }
     if (name === "edit-payment") {
       var pay = state.payments[el.dataset.payment];
       if (!pay) return;
       state.view = null;
       state.composerReplaceRunId = pay.run_id;
-      state.pendingText = "Измени платёж для " + pay.recipient_name + ": ";
+      saveDraft("Измени платёж для " + pay.recipient_name + ": ");
       render();
       document.getElementById("composer-text").focus();
       return;
@@ -1227,29 +1601,38 @@
     }
     if (name === "attach") { document.getElementById("file-picker").click(); return; }
     if (name === "remove-file") { if (state.file && state.file.url) URL.revokeObjectURL(state.file.url); state.file = null; renderChat(); return; }
-    if (name === "cancel-recording") {
-      if (state.recording) {
-        state.recording.cancelled = true;
-        if (state.recording.recorder && state.recording.recorder.state !== "inactive") state.recording.recorder.stop();
-        else if (state.recording.recognition) { state.recording.recognition.abort(); state.recording = null; render(); toast("Диктовка отменена. Набранный текст сохранён."); }
-      }
-      return;
-    }
-    if (name === "voice") { voiceAction(el); return; }
+    if (name === "cancel-recording") { cancelVoice(); return; }
+    if (name === "finish-recording") { finishRecording(state.recording); return; }
+    if (name === "voice") { voiceAction(); return; }
+  }
+  function isUnknownPayment(id) {
+    try { return !!state.unknownDecisions[id] || sessionStorage.getItem("vadarod-payment-unknown:" + id) === "1"; }
+    catch (_) { return !!state.unknownDecisions[id]; }
+  }
+  function markUnknownPayment(id) {
+    state.unknownDecisions[id] = true;
+    try { sessionStorage.setItem("vadarod-payment-unknown:" + id, "1"); } catch (_) {}
+  }
+  function clearUnknownPayment(id) {
+    delete state.unknownDecisions[id];
+    try { sessionStorage.removeItem("vadarod-payment-unknown:" + id); } catch (_) {}
   }
   async function refreshPayment(id) {
     if (state.mode === "http") {
       try { var p = await request("/payments/" + encodeURIComponent(id)); upsertPayment(p); renderChat(); }
-      catch (e) { showError(e); }
+      catch (e) {
+        if (e.status === 401) showError(e);
+        else { state.paymentErrors[id] = "Статус не обновился. Проверьте подключение и попробуйте снова."; renderChat(); }
+      }
     } else if (state.payments[id]) renderChat();
   }
   async function decidePayment(id, decision, version) {
     var p = state.payments[id];
-    if (state.decisions[id]) return;
+    if (state.decisions[id] || (decision === "confirm" && isUnknownPayment(id))) return;
     if (!p || p.version !== version || p.status !== "pending_confirmation") { toast("Это решение уже закрыто. Обновляю статус."); refreshPayment(id); return; }
     if (decision === "confirm" && new Date(p.expires_at).getTime() <= Date.now()) { refreshPayment(id); toast("Срок решения истёк. Подготовьте новый предпросмотр."); return; }
-    if (decision === "confirm" && !window.confirm("Подтвердить и отправить " + rub(p.amount_minor) + " получателю " + p.recipient_name + "?")) return;
-    state.decisions[id] = true;
+    delete state.paymentErrors[id];
+    state.decisions[id] = decision;
     renderChat();
     try {
       if (state.mode === "mock") {
@@ -1266,14 +1649,17 @@
         await refreshPayment(id);
       }
     } catch (e) {
-      if (e.status !== 401 && state.mode === "http") await refreshPayment(id);
-      showError(e);
+      if (e.status === 401) { showError(e); return; }
+      if (decision === "confirm" && (!e.status || e.status >= 500)) markUnknownPayment(id);
+      else state.paymentErrors[id] = e.message;
+      if (state.mode === "http") await refreshPayment(id);
     } finally {
       delete state.decisions[id];
       renderChat();
     }
   }
   function resetSession() {
+    cancelVoice();
     disconnectEvents();
     Object.values(state.expiryTimers).forEach(clearTimeout);
     state.expiryTimers = {};
@@ -1291,6 +1677,12 @@
     state.decisionKeys = {};
     state.answerAttempt = null;
     state.pendingText = "";
+    state.voiceError = "";
+    state.historyOpen = false;
+    state.chatCursor = null;
+    state.expandedRuns.clear();
+    state.paymentErrors = {};
+    state.unknownDecisions = {};
     if (state.file && state.file.url) URL.revokeObjectURL(state.file.url);
     Object.values(state.attachmentMap).forEach(function (file) { if (file.url) URL.revokeObjectURL(file.url); });
     state.file = null;
@@ -1320,12 +1712,39 @@
   }
   function closeChat() {
     if (!root) return;
-    if (state.recording) action("cancel-recording");
+    cancelVoice();
     root.classList.remove("open");
+    (state.inertBackground || []).forEach(function (element) { element.inert = false; });
+    state.inertBackground = [];
     if (state.openTrigger && state.openTrigger.isConnected) state.openTrigger.focus();
   }
   window.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && root && root.classList.contains("open")) closeChat();
+    if (!root || !root.classList.contains("open") || root.querySelector("dialog[open]")) return;
+    if (event.key === "Escape") {
+      var menu = root.querySelector(".agent-chat-menu[open]");
+      if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
+      else if (state.preferencesOpen) action("close-preferences");
+      else if (state.historyOpen) action("toggle-history");
+      else closeChat();
+    }
+    if (event.key === "Tab") {
+      var controls = Array.from(root.querySelectorAll('button:not(:disabled), textarea, input:not([type="hidden"]), select, summary, a[href]'))
+        .filter(function (control) { return control.getClientRects().length > 0; });
+      var first = controls[0], last = controls[controls.length - 1];
+      if (!first) return;
+      if (!root.contains(document.activeElement) || (event.shiftKey && document.activeElement === first) ||
+          (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+  });
+  window.addEventListener("storage", function (event) {
+    if (event.key !== "vadarod-chat-deleted" || !event.newValue) return;
+    try {
+      var deleted = JSON.parse(event.newValue);
+      if (deleted.mode === state.mode && state.chats.some(function (chat) { return chat.id === deleted.id; })) forgetChat(deleted.id);
+    } catch (_) {}
   });
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && state.mode === "http" && state.activeChatId && !state.eventSource) recoverEvents(state.activeChatId, 0);
