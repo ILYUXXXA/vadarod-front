@@ -187,6 +187,19 @@
     return true;
   }
 
+  async function showPayroll(ui, label) {
+    var navigation = startNavigation("Открываю раздел «Зарплата»…");
+    state.kind = "payroll";
+    try {
+      await window.vadarodBank.renderPage("salary");
+      if (navigation !== state.navigation) return false;
+      var target = ui.employee_id ? "employee:" + ui.employee_id : "payroll-directory";
+      return focusTarget('[data-screen-target="' + cssEscape(target) + '"]', label);
+    } finally {
+      finishNavigation(navigation);
+    }
+  }
+
   function statementFilters(action) {
     var currentDay = new Intl.DateTimeFormat("sv-SE", {
       year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/Minsk",
@@ -820,7 +833,7 @@
   }
 
   function applyUi(ui, meta, force) {
-    if (!state.session || !ui || !["show_accounts", "open_statement", "highlight_transaction", "show_payment"].includes(ui.action)) return;
+    if (!state.session || !ui || !["show_accounts", "open_statement", "highlight_transaction", "show_payment", "open_payroll"].includes(ui.action)) return;
     meta = meta || {};
     if (!force) {
       if (state.stopped) return;
@@ -864,6 +877,7 @@
     if (ui.action === "show_payment") {
       return showPayment(ui.payment_id, label, automatic, window.vadarodAgent.getPayment(ui.payment_id));
     }
+    if (ui.action === "open_payroll") return showPayroll(ui, label);
     return false;
   }
 
@@ -873,6 +887,7 @@
       open_statement: "Открываю выписку",
       highlight_transaction: "Выделяю найденную операцию",
       show_payment: "Проверяю платёж",
+      open_payroll: "Показываю сотрудников",
     }[action] || "Действие агента";
   }
 

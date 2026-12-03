@@ -257,3 +257,25 @@ test("mobile stop controls, pending draft survival, and explicit decision", asyn
   assert.equal(rejected.status, "cancelled");
   assert.equal(rejected.receipt, null);
 });
+
+test("agent navigates to payroll and highlights matching employees", async t => {
+  const page = await login(t, { width: 1440, height: 900 });
+  const marked = target => page.locator('[data-screen-target="' + target + '"].agent-focus-target .agent-screen-cursor.parked');
+  const open = await command(page, "Открой раздел «Зарплата»");
+  await page.getByRole("heading", { name: "Зарплата", exact: true }).waitFor();
+  await marked("payroll-directory").waitFor();
+  await runState(page, open.run_id, "completed");
+  await page.waitForFunction(() => !window.vadarodAgent.getActiveRun());
+
+  const ivanova = await command(page, "Наведи курсор на сотрудницу Иванову");
+  await marked("employee:emp_ivanova").waitFor();
+  assert.equal((await runState(page, ivanova.run_id, "completed")).payment_id, null);
+  await page.waitForFunction(() => !window.vadarodAgent.getActiveRun());
+
+  // A shorter command uses the agent's usual model path and the same payroll directory tool.
+  const kim = await command(page, "Подсвети Кима в разделе «Зарплата»");
+  await marked("employee:emp_kim").waitFor();
+  assert.equal((await runState(page, kim.run_id, "completed")).payment_id, null);
+  assert.equal(await marked("employee:emp_ivanova").count(), 0);
+  assert.equal(await page.locator("[data-payment-decision], [data-employee]").count(), 0);
+});

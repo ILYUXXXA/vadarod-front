@@ -74,7 +74,7 @@
 
   function renderPage(next) {
     page = next;
-    refresh();
+    return refresh();
   }
 
   function refresh() {
@@ -94,7 +94,8 @@
       button.onclick = () => openForm(button.dataset.bankCreate, button.dataset.account);
     });
     if (data && page === "home") loadRecent(data, id);
-    if (data && (page === "calculations" || page === "salary")) loadHistory(data, id);
+    if (data && (page === "calculations" || page === "salary")) loadHistory(page === "salary", id);
+    if (data && page === "salary") return loadPayrollDirectory(data, id);
   }
 
   function overview(data) {
@@ -189,7 +190,7 @@
     const payroll = section === "salary";
     return '<section class="card"><div class="bank-actions">' +
       (payroll ? action("payroll") : action("own_transfer") + action("supplier")) + '</div></section>' +
-      (payroll ? '<section class="card"><h2>Сотрудники</h2><div id="payroll-directory" role="status">Загружаем список…</div></section>' : '') +
+      (payroll ? '<section class="card" data-screen-target="payroll-directory"><h2>Сотрудники</h2><div id="payroll-directory" role="status">Загружаем список…</div></section>' : '') +
       '<section class="card"><h2>' + (payroll ? "История ведомостей" : "История расчётов") +
       '</h2><div id="payment-history" role="status">Загружаем историю…</div></section>';
   }
@@ -198,19 +199,23 @@
     return data.session.business_date.slice(0, 7);
   }
 
-  async function loadHistory(data, id) {
+  async function loadPayrollDirectory(data, id) {
     const directory = app.querySelector("#payroll-directory");
-    const panel = app.querySelector("#payment-history");
-    const payroll = !!directory;
-    if (directory) {
-      window.vadarodScreen.read("/payroll/employees?period=" + currentPeriod(data)).then(result => {
-        if (id !== renderId || !directory.isConnected) return;
-        directory.innerHTML = '<ul class="bank-rows">' + result.items.map(person =>
-          '<li><div>' + escape(person.name) + '<small>Счёт ••' + escape(person.last_four) +
-          '</small></div><b class="bank-amount">' + amount(person.default_minor) + '</b></li>'
-        ).join("") + '</ul>';
-      }).catch(error => renderLoadError(directory, id, error, () => loadHistory(data, id)));
+    try {
+      const result = await window.vadarodScreen.read("/payroll/employees?period=" + currentPeriod(data));
+      if (id !== renderId || !directory.isConnected) return;
+      directory.innerHTML = result.items.length ? '<ul class="bank-rows">' + result.items.map(person =>
+        '<li data-screen-target="employee:' + escape(person.id) + '"><div>' + escape(person.name) +
+        '<small>Счёт ••' + escape(person.last_four) + '</small></div><b class="bank-amount">' +
+        amount(person.default_minor) + '</b></li>'
+      ).join("") + '</ul>' : '<p>Сотрудники не найдены.</p>';
+    } catch (error) {
+      renderLoadError(directory, id, error, () => loadPayrollDirectory(data, id));
     }
+  }
+
+  async function loadHistory(payroll, id) {
+    const panel = app.querySelector("#payment-history");
     try {
       const groups = await Promise.all((payroll ? ["payroll"] : ["own_transfer", "supplier"]).map(kind =>
         window.vadarodScreen.read("/payments?kind=" + kind)
@@ -227,7 +232,7 @@
         button.onclick = () => window.vadarodScreen.openSource("payment", button.dataset.paymentHistory);
       });
     } catch (error) {
-      renderLoadError(panel, id, error, () => loadHistory(data, id));
+      renderLoadError(panel, id, error, () => loadHistory(payroll, id));
     }
   }
 
