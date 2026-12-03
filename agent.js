@@ -1251,6 +1251,40 @@
     return '<div class="agent-pending-payment"><span>Черновик ждёт вашего решения. Другую задачу можно начать в новом диалоге.</span>' +
       '<button class="btn small" ' + action + '>' + (state.mode === "http" ? "Открыть на экране" : "К предпросмотру") + '</button></div>';
   }
+  function paymentGuideTarget(text) {
+    var command = text.toLowerCase().replace(/ё/g, "е").replace(/[«»"„“]/g, "").trim();
+    var askingWhere = /^(?:а\s+)?(?:(?:покажи|подскажи)(?:те)?[,\s]+)?(?:где|куда)\s/.test(command);
+    var pointing = /^(?:а\s+)?(?:наведи|поставь|подсвети|выдели)(?:те)?\s/.test(command);
+    var showing = /^(?:а\s+)?покажи(?:те)?\s+(?:кнопк|зачислени)/.test(command) ||
+      /^(?:а\s+)?покажи(?:те)?\s+.*\sна экране[?!.]*$/.test(command);
+    if (!askingWhere && !pointing && !showing) return null;
+    var confirm = /подтвердить|подтверждени/.test(command);
+    var cancel = /отменить|отмен[ауы]/.test(command);
+    if (confirm && cancel) return "decisions";
+    if (confirm) return "confirm";
+    if (cancel) return "cancel";
+    if (/расчет|прогноз/.test(command)) return "forecast";
+    if (/зачислен|деньги\s+пришли/.test(command)) return "credit";
+    return null;
+  }
+  async function showPaymentGuide(target) {
+    var screen = window.vadarodScreen;
+    var chatId = state.activeChatId;
+    var chatDraft = state.pendingText;
+    var paymentId = screen.currentPaymentId() ||
+      state.runs.findLast(function (run) { return run.chat_id === chatId && run.payment_id; })?.payment_id;
+    var result = await screen.guidePayment(paymentId, target);
+    if (state.activeChatId !== chatId || state.mode !== "http") return;
+    if (state.pendingText === chatDraft) {
+      saveDraft("");
+      var input = document.getElementById("composer-text");
+      if (input) input.value = "";
+    }
+    state.chatError = "";
+    toast(result.message);
+    updateComposer();
+    if (result.shown && window.innerWidth <= 900) closeChat();
+  }
   async function sendMessage(text, contextSource, replaceRunId, explainPaymentId, retryKey, replay, explainRunId) {
     if (state.sending || state.loadingChat || isStoppingCurrent() || (state.recording && !explainRunId)) return;
     var typedExplanation = false;
@@ -1263,6 +1297,11 @@
     text = String(text || "").trim();
     if (!text && !state.file && !retryKey) return;
     if (isRunning() && !retryKey) { if (!explainRunId && !replay) saveDraft(text); toast("Команда будет доступна после завершения текущего шага."); return; }
+    if (state.mode === "http" && window.vadarodScreen && !state.file && !contextSource &&
+        !replaceRunId && !explainPaymentId && !retryKey && !replay && !explainRunId && !state.composerReplaceRunId) {
+      var guideTarget = paymentGuideTarget(text);
+      if (guideTarget) return showPaymentGuide(guideTarget);
+    }
     var waitingInput = state.runs.find(function (r) { return r.chat_id === state.activeChatId && r.status === "waiting_input" && r.question; });
     if (waitingInput && waitingInput.question.allow_text && text && !retryKey && !contextSource && !replaceRunId && !explainPaymentId && !explainRunId && !state.composerReplaceRunId) {
       if (await answerQuestion(waitingInput.id, waitingInput.question.id, null, text)) { saveDraft(""); render(); }

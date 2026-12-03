@@ -678,6 +678,10 @@ body.agent-open #screen-agent-bar {
   transform: translateY(11px);
 }
 
+.agent-screen-cursor span::before {
+  content: "Агент";
+}
+
 .agent-focus-target {
   position: relative;
   outline: 3px solid #43b8a0;
@@ -704,6 +708,11 @@ body.agent-open #screen-agent-bar {
   right: auto;
   left: 50%;
   transform: translateX(-50%);
+}
+
+button.agent-focus-target::after,
+summary.agent-focus-target::after {
+  content: none;
 }
 
 .agent-focus-pulse {

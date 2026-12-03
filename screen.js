@@ -356,7 +356,50 @@
     declined: ["Отклонён банком", "error"],
   };
 
-  async function showPayment(paymentId, label, automatic, suppliedPayment) {
+  var paymentGuides = {
+    confirm: {
+      selector: '[data-screen-target="payment-confirm"]:enabled',
+      label: "Здесь можно подтвердить и отправить",
+      unavailable: "Сейчас подтверждение этой операции недоступно.",
+    },
+    cancel: {
+      selector: '[data-screen-target="payment-cancel"]:enabled',
+      label: "Здесь можно отменить черновик",
+      unavailable: "Сейчас отмена этой операции недоступна.",
+    },
+    decisions: {
+      selector: '[data-screen-target="payment-decisions"]:has(button:enabled)',
+      label: "Здесь принять решение по черновику",
+      unavailable: "У этой операции сейчас нет доступных действий подтверждения или отмены.",
+    },
+    forecast: {
+      selector: '[data-screen-target="payment-forecast"]',
+      label: "Здесь раскрывается расчёт",
+      unavailable: "Для этой операции расчёт после платежа недоступен.",
+    },
+    credit: {
+      selector: '[data-screen-target="payment-credit"]',
+      label: "Здесь открыть зачисление в выписке",
+      unavailable: "Ссылка на зачисление появится в квитанции исполненного перевода между своими счетами.",
+    },
+  };
+
+  async function guidePayment(paymentId, target) {
+    var guide = paymentGuides[target];
+    if (!guide || !paymentId || !state.session) {
+      return { shown: false, message: "Сначала откройте нужный черновик или квитанцию." };
+    }
+    suspendNavigation();
+    var shown = await showPayment(paymentId, guide.label, false, null, guide.selector);
+    if (shown) return { shown: true, message: guide.label + "." };
+    return {
+      shown: false,
+      message: state.kind === "payment" && state.paymentId === paymentId
+        ? guide.unavailable : "Не удалось показать нужное действие. Откройте платёж и повторите.",
+    };
+  }
+
+  async function showPayment(paymentId, label, automatic, suppliedPayment, targetSelector) {
     if (!paymentId || !state.session) return false;
     var navigation = startNavigation(automatic && !suppliedPayment ? "Загружаю платёж…" : "");
     state.paymentId = paymentId;
@@ -371,12 +414,12 @@
       updatePayment(window.vadarodAgent.getPayment(paymentId));
       state.kind = "payment";
       renderPayment();
-      return focusTarget('[data-screen-target="payment-summary"]', label || "Подготовил платёж");
+      return focusTarget(targetSelector || '[data-screen-target="payment-summary"]', label || "Подготовил платёж");
     } catch (error) {
       if (navigation !== state.navigation) return false;
       state.paymentOpening = false;
       errorScreen("Предпросмотр платежа", readableError(error), function () {
-        return showPayment(paymentId, label);
+        return showPayment(paymentId, label, false, null, targetSelector);
       });
       return false;
     } finally {
@@ -403,12 +446,13 @@
     var forecast = payment.forecast ? renderForecast(payment.forecast) : "";
     var actions = "";
     if (payment.status === "pending_confirmation") {
-      actions = '<div class="screen-payment-actions">' +
-        '<button class="primary" type="button" data-payment-decision="confirm" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (valid && !deciding && !decisionState.uncertain ? "" : "disabled") + '>' +
+      actions = '<div class="screen-payment-actions"' + (valid ? ' data-screen-target="payment-decisions"' : '') + '>' +
+        '<button class="primary" type="button" data-screen-target="payment-confirm" data-payment-decision="confirm" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (valid && !deciding && !decisionState.uncertain ? "" : "disabled") + '>' +
         (deciding === "confirm" ? '<span class="screen-loader small"></span> Отправляем…' : "Подтвердить и отправить " + money(payment.amount_minor)) + '</button>' +
         (payment.chat_id && !transfer && !payroll ? '<button class="secondary" type="button" data-payment-action="edit" data-payment-id="' +
           escapeHtml(payment.id) + '" ' + (deciding ? "disabled" : "") + '>Изменить</button>' : "") +
-        '<button class="secondary danger" type="button" data-payment-decision="cancel" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (deciding ? "disabled" : "") + '>' +
+        '<button class="secondary danger" type="button"' + (valid ? ' data-screen-target="payment-cancel"' : '') +
+        ' data-payment-decision="cancel" data-payment-id="' + escapeHtml(payment.id) + '" data-version="' + payment.version + '" ' + (deciding ? "disabled" : "") + '>' +
         (deciding === "cancel" ? '<span class="screen-loader small"></span> Отменяем…' : "Отменить") + '</button></div>' +
         '<p class="screen-payment-consent">Подтверждение относится только к показанной версии ' + payment.version + '. Агент не может нажать эту кнопку.</p>' +
         (decisionState.uncertain ? '<p role="status">Ответ на отправку потерян. Проверьте текущий статус платежа.</p>' +
@@ -418,7 +462,7 @@
     } else if (payment.status === "executed" && payment.receipt) {
       actions = '<div class="screen-payment-actions">' +
         '<button class="secondary" type="button" data-payment-action="transaction" data-id="' + escapeHtml(payment.receipt.transaction_id) + '" data-account="' + escapeHtml(payment.account_id) + '">Открыть движение</button>' +
-        (payment.receipt.credit_transaction_id ? '<button class="secondary" type="button" data-payment-action="transaction" data-id="' +
+        (payment.receipt.credit_transaction_id ? '<button class="secondary" type="button" data-screen-target="payment-credit" data-payment-action="transaction" data-id="' +
           escapeHtml(payment.receipt.credit_transaction_id) + '" data-account="' + escapeHtml(payment.destination_account_id) + '">Открыть зачисление</button>' : "") +
         (!transfer && !payroll ? '<button class="secondary" type="button" data-screen-document="' +
           escapeHtml(payment.receipt.document_id) + '">Открыть документ</button>' : "") +
@@ -475,7 +519,7 @@
     var warning = forecast.first_shortfall_date
       ? '<div class="screen-warning"><b>Нехватка ' + money(forecast.shortfall_minor) + '</b><span>Первая дата: ' + day(forecast.first_shortfall_date) + '</span></div>'
       : '<div class="screen-safe"><b>По известным обязательствам денег достаточно</b></div>';
-    return '<details class="screen-forecast"><summary>Показать расчёт после платежа</summary>' +
+    return '<details class="screen-forecast"><summary data-screen-target="payment-forecast">Показать расчёт после платежа</summary>' +
       '<div class="screen-forecast-grid"><span>После платежа</span><b>' + money(forecast.after_candidate_minor) + '</b>' +
       '<span>Минимум в периоде</span><b>' + money(forecast.minimum_minor) + '</b></div>' + warning +
       '<p>Учтены только известные обязательства. Незапланированные поступления не включены.</p></details>';
@@ -631,10 +675,10 @@
 
   function ensureCursor() {
     if (state.cursor && state.cursor.isConnected) return state.cursor;
-    var cursor = document.createElement("div");
+    var cursor = document.createElement("span");
     cursor.className = "agent-screen-cursor";
     cursor.setAttribute("aria-hidden", "true");
-    cursor.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 3 19 12l-7 2-3 7Z"/></svg><span>Агент</span>';
+    cursor.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 3 19 12l-7 2-3 7Z"/></svg><span></span>';
     document.body.appendChild(cursor);
     state.cursor = cursor;
     return cursor;
@@ -993,6 +1037,8 @@
     },
     showTransaction: showTransaction,
     showPayment: showPayment,
+    guidePayment: guidePayment,
+    currentPaymentId: function () { return state.kind === "payment" ? state.paymentId : null; },
     leaveScreen: function () {
       pauseFollowing("Открыт другой раздел");
       state.kind = "local";
